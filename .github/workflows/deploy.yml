@@ -1,0 +1,45 @@
+name: Deploy zu Firebase
+
+# Veröffentlicht Web-App und Cloud-Funktion, sobald etwas in main landet.
+# Bewusst nur "hosting" und "functions": Firestore-Regeln werden weiterhin
+# in der Firebase-Konsole gepflegt und hier nie angefasst.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Nie zwei Deploys gleichzeitig, laufende nicht abbrechen.
+concurrency:
+  group: firebase-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Abhängigkeiten der Cloud-Funktion installieren
+        run: npm ci --prefix functions
+
+      - name: Bei Google anmelden
+        uses: google-github-actions/auth@v3
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+
+      # "predeploy" in firebase.json: Lint und Build der Funktion, dann werden nur
+      # die dort genannten Web-Dateien nach dist/ kopiert und veröffentlicht.
+      # Neue Web-Dateien müssen dort ergänzt werden.
+      - name: Veröffentlichen
+        run: npx --yes firebase-tools@16.0.1 deploy --only functions,hosting --project rezepte-app-62b99 --non-interactive
