@@ -32,6 +32,10 @@ const MAX_PICKS = 4;
 // Steckt fast überall drin und hilft bei der Beratung nicht
 const BASICS = /^(Meersalz|Salz|Pfeffer|Wasser|\S*öl)$/i;
 
+// Erkennt den Wunsch nach neuen Vorschlägen auch, wenn die KI ihn übersieht
+const WANTS_OTHERS =
+  /\bandere[nrs]?\b|\bweitere|\balternativ|\bnoch (was|etwas|mehr|eins)\b/i;
+
 interface Advice {
   reply: string;
   picks: {number: number; reason: string}[];
@@ -261,6 +265,9 @@ export const askAssistant = onCall({
         1500
       ),
     ]);
+    if (WANTS_OTHERS.test(messages[messages.length - 1].content)) {
+      query.previous = "exclude";
+    }
     const found = searchRecipes(
       recipes, {...EMPTY_QUERY, ...query}, shownIds, MAX_CANDIDATES
     );
