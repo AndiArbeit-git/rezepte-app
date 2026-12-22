@@ -1,5 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, doc, setDoc, getDoc, getDocsFromServer, deleteDoc, updateDoc, writeBatch } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, doc, setDoc, getDoc, getDocsFromServer, deleteDoc, updateDoc, deleteField, writeBatch } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-functions.js";
 
@@ -920,6 +920,10 @@ let currentShoppingList = [];
 const checkedItems = new Set(); // Abgehakte Zutaten werden nicht an Bring! gesendet
 let editingRecipeId = null;
 let importedRecipe = null; // Quelle und Portionen eines per Link importierten Rezepts
+let savedImage = null; // Bild des Rezepts, das gerade bearbeitet wird
+let editedImage = null; // Bild, das beim Öffnen zum Bearbeiten gespeichert war
+let newImage = null; // Neu ausgewähltes Bild als Data-URL, noch nicht hochgeladen
+let formSession = 0; // Zählt hoch, sobald das Formular ein anderes Rezept zeigt
 let userLists = [];
 const days = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
 
@@ -1063,8 +1067,94 @@ document.getElementById("add-step").addEventListener("click", () => {
   }
 });
 
+// BILD VERWALTEN
+const MAX_IMAGE_EDGE = 1200; // Längste Seite in Pixeln, Handyfotos sind viel größer
+
+const imageUrl = (recipe) => recipe.image?.url?.startsWith("https://") ? recipe.image.url : "";
+
+function renderImage() {
+  const src = newImage || imageUrl({ image: savedImage });
+  const preview = document.getElementById("image-preview");
+  if (src) preview.src = src;
+  else preview.removeAttribute("src");
+  preview.classList.toggle("hidden", !src);
+  document.getElementById("image-remove").classList.toggle("hidden", !src);
+}
+
+function setFormImage(image) {
+  formSession++;
+  savedImage = image || null;
+  newImage = null;
+  document.getElementById("image-file").value = "";
+  document.getElementById("image-status").textContent = "";
+  renderImage();
+}
+
+// Verkleinert ein Foto auf dem Gerät und gibt es als JPEG-Data-URL zurück
+async function shrinkImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff"; // JPEG kennt keine Transparenz
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.8);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+document.getElementById("image-file").onchange = async (e) => {
+  const input = e.target;
+  const file = input.files[0];
+  if (!file) return;
+  const status = document.getElementById("image-status");
+  const saveBtn = document.getElementById("save");
+  const session = formSession;
+  input.disabled = true;
+  saveBtn.disabled = true; // Sonst würde ohne das neue Bild gespeichert
+  status.textContent = "Bild wird vorbereitet...";
+  try {
+    const image = await shrinkImage(file);
+    if (session !== formSession) return;
+    newImage = image;
+    status.textContent = "";
+    renderImage();
+  } catch (err) {
+    console.error(err);
+    if (session === formSession) status.textContent = "Dieses Bild kann nicht gelesen werden. Bitte nimm ein JPG oder PNG.";
+  } finally {
+    input.disabled = false;
+    input.value = "";
+    saveBtn.disabled = false;
+  }
+};
+
+document.getElementById("image-remove").onclick = () => {
+  if (newImage) newImage = null; // Zuerst nur die neue Auswahl verwerfen
+  else savedImage = null;
+  renderImage();
+};
+
+// Löscht eine Bilddatei. Scheitert das, bleibt nur eine unbenutzte Datei liegen.
+async function deleteImageFile(image) {
+  if (!image?.path) return;
+  try {
+    await httpsCallable(functions, "deleteRecipeImage")({ path: image.path });
+  } catch (err) { console.error("Bilddatei nicht gelöscht:", err); }
+}
+
 function resetForm() {
   editingRecipeId = null;
+  editedImage = null;
+  setFormImage(null);
   document.getElementById("form-title").textContent = "Neues Rezept anlegen";
   document.getElementById("save").textContent = "In Cloud speichern";
   document.getElementById("title").value = "";
@@ -1245,6 +1335,14 @@ function renderRecipesList() {
     title.className = "font-bold text-gray-800 text-sm mb-2";
     title.textContent = recipe.name || recipe.title || "Unbenanntes Rezept";
     card.appendChild(title);
+    if (imageUrl(recipe)) {
+      const img = document.createElement("img");
+      img.loading = "lazy"; // Vor src setzen, sonst laden alle Bilder sofort
+      img.src = imageUrl(recipe);
+      img.alt = "";
+      img.className = "w-full h-40 object-cover rounded-lg mb-2 bg-gray-200";
+      card.appendChild(img);
+    }
     if (recipe.servings) {
       const servings = document.createElement("p");
       servings.className = "text-[11px] text-gray-500 mb-1";
@@ -1292,7 +1390,7 @@ function renderRecipesList() {
     const delBtn = document.createElement("button");
     delBtn.className = "text-xs bg-red-100 hover:bg-red-200 text-red-600 px-2.5 py-1 rounded font-medium";
     delBtn.textContent = "🗑 Löschen";
-    delBtn.onclick = () => deleteRecipe(recipe.id);
+    delBtn.onclick = () => deleteRecipe(recipe);
 
     btnContainer.appendChild(editBtn);
     btnContainer.appendChild(delBtn);
@@ -1304,6 +1402,10 @@ function renderRecipesList() {
 
 function showRecipeDetails(recipe) {
   document.getElementById("detail-title").textContent = recipe.name || recipe.title;
+  const img = document.getElementById("detail-image");
+  img.removeAttribute("src"); // Nie kurz das Bild des vorigen Rezepts zeigen
+  if (imageUrl(recipe)) img.src = imageUrl(recipe);
+  img.classList.toggle("hidden", !imageUrl(recipe));
   const n = recipe.nutrition || {};
   document.getElementById("detail-nutrition").textContent = `${n.calories ? n.calories + ' kcal | ' : ''}${n.protein ? 'E: ' + n.protein + 'g | ' : ''}${n.carbs ? 'KH: ' + n.carbs + 'g | ' : ''}${n.fat ? 'F: ' + n.fat + 'g' : ''}`;
   
@@ -1480,17 +1582,20 @@ onSnapshot(doc(db, "weeklyPlan", "current"), (docSnap) => {
   renderWeeklyPlanUI();
 });
 
-async function deleteRecipe(id) {
+async function deleteRecipe(recipe) {
   if (confirm("Rezept wirklich löschen?")) {
     try {
-      await deleteDoc(doc(db, "recipes", id));
+      await deleteDoc(doc(db, "recipes", recipe.id));
       showToast("Rezept gelöscht!");
+      await deleteImageFile(recipe.image);
     } catch (err) { console.error(err); }
   }
 }
 
 function editRecipe(recipe) {
   editingRecipeId = recipe.id;
+  editedImage = recipe.image || null;
+  setFormImage(editedImage);
   setImportedRecipe(null);
   document.getElementById("import-box").classList.add("hidden");
   document.getElementById("form-title").textContent = "Rezept bearbeiten";
@@ -1713,27 +1818,55 @@ document.getElementById("save").addEventListener("click", async () => {
     updatedAt: new Date()
   };
 
+  // Vor dem Hochladen merken, falls inzwischen ein anderes Rezept geöffnet wird
+  const session = formSession;
+  const recipeId = editingRecipeId;
+  const oldImage = editedImage;
+  let image = savedImage;
+  let uploaded = null;
+  const btn = document.getElementById("save");
+  const saveLabel = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Speichere...";
   try {
-    if (editingRecipeId) {
-      await updateDoc(doc(db, "recipes", editingRecipeId), {
+    if (newImage) {
+      try {
+        const result = await httpsCallable(functions, "uploadRecipeImage")({ image: newImage.split(",")[1] });
+        uploaded = image = result.data;
+      } catch (err) {
+        console.error(err);
+        throw new Error("Das Bild konnte nicht hochgeladen werden. Bitte versuche es noch einmal.");
+      }
+    }
+    if (recipeId) {
+      await updateDoc(doc(db, "recipes", recipeId), {
         ...data,
+        image: image || deleteField(),
         authorId: auth.currentUser.uid
       });
       showToast("Rezept aktualisiert!");
     } else {
       await addDoc(collection(db, "recipes"), { 
         ...data, 
+        ...(image && { image }),
         authorId: auth.currentUser.uid, 
         createdAt: new Date() 
       });
       showToast(`Rezept "${title}" gespeichert!`);
     }
+    if (oldImage && oldImage.path !== image?.path) deleteImageFile(oldImage);
 
-    resetForm();
-    switchView("recipes");
+    if (session === formSession) {
+      resetForm();
+      switchView("recipes");
+    }
   } catch (error) {
     console.error(error);
+    deleteImageFile(uploaded);
     alert("Fehler beim Speichern: " + error.message);
+  } finally {
+    btn.disabled = false;
+    if (session === formSession) btn.textContent = saveLabel;
   }
 });
 

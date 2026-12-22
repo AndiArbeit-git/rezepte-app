@@ -54,6 +54,15 @@
 
 <input type="text" id="title" placeholder="Rezeptname" class="w-full px-3 py-2 border rounded-lg mb-4 text-sm">
 
+<!-- Bild Sektion -->
+<div class="mb-4 bg-rose-50 p-4 rounded-xl border border-rose-100">
+<label for="image-file" class="block text-xs font-bold text-rose-800 mb-2">Bild</label>
+<img id="image-preview" alt="Vorschau des Rezeptbilds" class="hidden w-full h-48 object-cover rounded-lg mb-2">
+<input type="file" id="image-file" accept="image/*" class="w-full text-xs text-gray-700 disabled:opacity-50">
+<p id="image-status" role="status" class="mt-1 text-xs text-gray-700"></p>
+<button id="image-remove" type="button" class="hidden mt-2 text-xs bg-red-100 hover:bg-red-200 text-red-600 px-2.5 py-1 rounded font-medium">Bild entfernen</button>
+</div>
+
 <!-- Zutaten Sektion -->
 <div class="mb-4 bg-emerald-50 p-4 rounded-xl border border-emerald-100">
 <label class="block text-xs font-bold text-emerald-800 mb-2">Zutaten</label>
@@ -92,7 +101,7 @@
 <input type="number" id="fat" placeholder="Fett (g)" class="px-2 py-1.5 border rounded-lg bg-white">
 </div>
 </div>
-<button id="save" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2.5 rounded-xl">In Cloud speichern</button>
+<button id="save" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2.5 rounded-xl disabled:opacity-50">In Cloud speichern</button>
 </div>
 
 <!-- 2. BILDSCHIRM: REZEPT LISTE -->
@@ -158,6 +167,7 @@ Speichern und Listen abrufen
 <!-- 6. SEPARATER SCREEN / MODAL FÜR REZEPT-DETAILS & ARBEITSSCHRITTE -->
 <div id="view-recipe-detail" class="hidden bg-white rounded-2xl shadow-xl p-6 border max-w-lg mx-auto">
 <button id="back-to-plan" class="text-xs bg-gray-200 hover:bg-gray-300 text-gray-700 px-3 py-1.5 rounded-lg font-bold mb-4">← Zurück</button>
+<img id="detail-image" alt="" class="hidden w-full max-h-80 object-cover rounded-xl mb-4">
 <h3 id="detail-title" class="text-xl font-bold text-gray-800 mb-2"></h3>
 <div id="detail-nutrition" class="text-xs text-gray-500 mb-4"></div>
 <div class="mb-4">

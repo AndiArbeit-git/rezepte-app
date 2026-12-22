@@ -159,3 +159,4 @@ export const sendToBring = onCall(async (request) => {
 });
 
 export {importRecipe} from "./importRecipe";
+export {deleteRecipeImage, uploadRecipeImage} from "./recipeImage";
