@@ -161,7 +161,27 @@ async function savePlan() {
   } catch (err) { console.error(err); }
 }
 
+function countPlanItems() {
+  return Object.values(currentPlan).reduce((sum, items) => sum + (Array.isArray(items) ? items.length : 0), 0);
+}
+
+// WOCHENPLAN ZURÜCKSETZEN (Der Plan ist für alle Nutzer derselbe, Rezepte bleiben erhalten)
+document.getElementById("btn-reset-plan").onclick = async () => {
+  const count = countPlanItems();
+  if (count === 0) return;
+  const entries = count === 1 ? "1 Eintrag wird" : `${count} Einträge werden`;
+  if (!confirm(`Wochenplan wirklich leeren?\n\n${entries} für alle Nutzer entfernt. Deine Rezepte bleiben erhalten.`)) return;
+  try {
+    await setDoc(doc(db, "weeklyPlan", "current"), {});
+    showToast("Wochenplan geleert!");
+  } catch (err) {
+    console.error(err);
+    alert("Der Wochenplan konnte nicht geleert werden!");
+  }
+};
+
 function renderWeeklyPlanUI() {
+  document.getElementById("btn-reset-plan").disabled = countPlanItems() === 0;
   let weeklyNut = { calories: 0, protein: 0, carbs: 0, fat: 0 };
 
   days.forEach(day => {
