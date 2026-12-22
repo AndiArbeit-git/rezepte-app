@@ -20,7 +20,7 @@
   "hosting": {
     "public": "dist",
     "predeploy": [
-      "rm -rf dist && mkdir dist && cp index.html app.js 404.html dist/"
+      "sh build-hosting.sh"
     ],
     "headers": [
       {
