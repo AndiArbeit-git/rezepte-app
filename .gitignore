@@ -67,3 +67,14 @@ node_modules/
 
 # dataconnect generated files
 .dataconnect
+
+# Von google-github-actions/auth erzeugte Zugangsdaten
+gha-creds-*.json
+
+# Für Firebase Hosting erzeugt
+dist/
+
+# Geheime Schlüssel, niemals einchecken
+*serviceAccount*.json
+*service-account*.json
+github-deploy*.json
