@@ -18,11 +18,13 @@ export interface ImportedRecipe {
     carbs: number | null;
     fat: number | null;
   };
+  steps: string[];
 }
 
 type JsonObject = Record<string, unknown>;
 
 const MAX_INGREDIENTS = 100;
+const MAX_STEPS = 100;
 
 const FRACTIONS: Record<string, number> = {
   "½": 1 / 2, "⅓": 1 / 3, "⅔": 2 / 3, "¼": 1 / 4, "¾": 3 / 4,
@@ -37,7 +39,7 @@ const UNITS: [string, number, string[]][] = [
   ["ml", 10, ["cl"]],
   ["ml", 100, ["dl"]],
   ["ml", 1000, ["l", "liter"]],
-  ["Stück", 1, ["stück", "stücke", "stk", "st"]],
+  ["Stücke", 1, ["stück", "stücke", "stk", "st"]],
   ["EL", 1, ["el", "esslöffel", "tbsp", "tablespoon", "tablespoons"]],
   ["TL", 1, ["tl", "teelöffel", "tsp", "teaspoon", "teaspoons"]],
   ["Tasse", 1, ["tasse", "tassen", "cup", "cups"]],
@@ -93,6 +95,7 @@ function cleanText(value: unknown, maxLength = 200): string {
     .replace(/<[^>]*>/g, " ")
     .replace(/[<>]/g, "")
     .replace(/\s+/g, " ")
+    .replace(/ ([.,;:!?])/g, "$1")
     .trim()
     .slice(0, maxLength);
 }
@@ -137,8 +140,7 @@ function splitUnit(text: string) {
 export function parseIngredient(value: unknown): ImportedIngredient | null {
   const line = cleanText(value)
     .replace(/(\p{L})(?:\((?:n|e|en|er|s|se)\)|\/(?:n|e|en|er)(?!\p{L}))/gu,
-      "$1")
-    .replace(/\s+,/g, ",");
+      "$1");
   if (!line) return null;
 
   const match = AMOUNT.exec(line);
@@ -160,7 +162,7 @@ export function parseIngredient(value: unknown): ImportedIngredient | null {
     };
   }
   const split = splitUnit(rest);
-  if (!split) return {name: rest, amount, unit: "Stück"};
+  if (!split) return {name: rest, amount, unit: "Stücke"};
   return {
     name: split.rest.replace(HEAPED, ""),
     amount: amount * split.factor,
@@ -195,6 +197,25 @@ function parseCalories(value: unknown): number | null {
   if (kcal) return firstNumber(kcal[1]);
   const number = firstNumber(value);
   return number && /kj/i.test(text) ? Math.round(number / 4.184) : number;
+}
+
+/**
+ * Liest die Arbeitsschritte. Üblich sind ein Text mit Absätzen, eine Liste
+ * von Texten oder HowToStep-Objekte, auch verschachtelt in HowToSection.
+ * @param {unknown} value Wert von recipeInstructions
+ * @return {string[]} Ein Eintrag pro Schritt
+ */
+function parseSteps(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(parseSteps);
+  if (typeof value === "string") {
+    return decodeHTML(value)
+      .split(/[\r\n]+|<\/?(?:p|br|li|ol|ul|div)\b[^>]*>/i)
+      .map((step) => cleanText(step, 2000).replace(/^\d+[.)]\s+/, ""))
+      .filter((step) => step !== "");
+  }
+  if (!value || typeof value !== "object") return [];
+  const step = value as JsonObject;
+  return parseSteps(step.itemListElement ?? step.text ?? step.name);
 }
 
 /**
@@ -259,6 +280,7 @@ export function parseRecipe(html: string): ImportedRecipe | null {
         carbs: firstNumber(nutrition.carbohydrateContent),
         fat: firstNumber(nutrition.fatContent),
       },
+      steps: parseSteps(recipe.recipeInstructions).slice(0, MAX_STEPS),
     };
   }
   return null;

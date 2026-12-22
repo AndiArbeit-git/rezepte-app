@@ -2,15 +2,10 @@ import {onCall, HttpsError} from "firebase-functions/v2/https";
 import {initializeApp} from "firebase-admin/app";
 import {getFirestore} from "firebase-admin/firestore";
 import Bring from "bring-shopping";
+import {Ingredient, saveBringItem, toBringItems} from "./bring";
 
 initializeApp();
 const db = getFirestore();
-
-interface Ingredient {
-  name: string;
-  amount: number;
-  unit: string;
-}
 
 export const sendToBring = onCall(async (request) => {
   if (!request.auth) {
@@ -27,6 +22,14 @@ export const sendToBring = onCall(async (request) => {
     throw new HttpsError(
       "invalid-argument",
       "Keine gültigen Zutaten übergeben."
+    );
+  }
+
+  const items = toBringItems(ingredients);
+  if (items.length === 0) {
+    throw new HttpsError(
+      "invalid-argument",
+      "Keine Zutaten zum Übertragen."
     );
   }
 
@@ -69,18 +72,35 @@ export const sendToBring = onCall(async (request) => {
       );
     }
 
-    for (const ing of ingredients) {
-      const amountStr = ing.amount > 0 ? Number(ing.amount.toFixed(1)) : "";
-      const itemString = `${amountStr} ${ing.unit} ${ing.name}`.trim();
-      // FIX 3: Leeren Text als dritten Parameter übergeben
-      await bring.saveItem(targetListId, itemString, "");
+    const failed: string[] = [];
+    for (const item of items) {
+      try {
+        await saveBringItem(bring, targetListId, item);
+      } catch (error) {
+        console.error(`Bring!-Artikel "${item.name}" abgelehnt:`, error);
+        failed.push(item.name);
+      }
     }
 
+    if (failed.length === items.length) {
+      throw new HttpsError(
+        "unavailable",
+        "Bring! hat keine Zutat angenommen. Prüfe die Listen-UUID in den " +
+        "Einstellungen oder versuche es später erneut."
+      );
+    }
+
+    const sent = items.length - failed.length;
     return {
-      success: true,
-      message: `${ingredients.length} Zutaten erfolgreich übertragen.`,
+      success: failed.length === 0,
+      failed,
+      message: failed.length === 0 ?
+        `${sent} Zutaten erfolgreich übertragen.` :
+        `${sent} von ${items.length} Zutaten übertragen. ` +
+        `Nicht übertragen: ${failed.join(", ")}`,
     };
   } catch (error) {
+    if (error instanceof HttpsError) throw error;
     const err = error as Error;
     console.error("Fehler bei Bring!-Übertragung:", err);
     throw new HttpsError(

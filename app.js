@@ -1,7 +1,5 @@
-// Wir laden Firebase direkt über das offizielle Google CDN statt aus node_modules
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, doc, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
-// getAuth, signInAnonymously und onAuthStateChanged importieren
+import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, doc, setDoc, getDoc, deleteDoc, updateDoc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-functions.js";
 
@@ -19,28 +17,942 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
 const auth = getAuth(app);
-const functions = getFunctions(app); // <-- DIESE ZEILE MUSS HIER STEHEN!
+const functions = getFunctions(app);
+const bulkRecipes = [
+  {
+    "name": "Gemüse-Bratnudeln mit Garnelen",
+    "ingredients": [
+      { "name": "Konjak-Tagliatelle", "amount": 1, "unit": "Stücke" },
+      { "name": "Bio-Limettenschale", "amount": 2, "unit": "TL" },
+      { "name": "Limettensaft", "amount": 4, "unit": "EL" },
+      { "name": "Ingwersaft", "amount": 2, "unit": "EL" },
+      { "name": "Sriracha-Sauce", "amount": 2, "unit": "TL" },
+      { "name": "salzreduzierte Sojasauce", "amount": 4, "unit": "EL" },
+      { "name": "Rapskernöl", "amount": 3, "unit": "EL" },
+      { "name": "Butternusskürbis", "amount": 250, "unit": "g" },
+      { "name": "Zucchini", "amount": 300, "unit": "g" },
+      { "name": "Frühlingszwiebeln", "amount": 3, "unit": "Stücke" },
+      { "name": "kleine Shiitakepilze", "amount": 150, "unit": "g" },
+      { "name": "TK-Garnelen (roh, aufgetaut, geschält)", "amount": 256, "unit": "g" },
+      { "name": "Erdnusskerne", "amount": 20, "unit": "g" },
+      { "name": "Koriandergrün", "amount": 6, "unit": "Stücke" }
+    ],
+    "nutrition": {
+      "calories": 472,
+      "protein": 33,
+      "carbs": 25,
+      "fat": 23
+    },
+    "steps": [
+      "Tagliatelle nach Packungsanweisung vorbereiten und beiseitestellen. Limettenschale, Limettensaft, Ingwersaft, Sriracha-Sauce, 2 El Sojasauce und 1 El Öl mit einem Schneebesen verrühren.",
+      "Kürbis putzen, schälen und das weiche Innere und die Kerne entfernen. Zucchini putzen. Beides auf einem Gemüsehobel in feine Streifen hobeln, mit den Tagliatelle und der Sauce mischen. Frühlingszwiebeln putzen, den hellgrünen und weißen Teil schräg in feine Ringe schneiden und untermischen.",
+      "Shiitakepilze putzen und je nach Größe halbieren. 1 El Öl in einer großen beschichteten Pfanne erhitzen, Pilze darin bei mittlerer bis starker Hitze 3 Min. braten. Inzwischen die Garnelen trocken tupfen, mit 1 El Öl zu den Pilzen geben und bei mittlerer Hitze weitere 3-4 Min. braten.",
+      "Pfanne vom Herd nehmen, Pilze und Garnelen mit 2 El Sojasauce mischen. Mit Erdnüssen und abgezupften Korianderblättchen unter den Konjak-Nudelsalat heben."
+    ]
+  },
+  {
+    "name": "Low-Carb-Müslimischung",
+    "ingredients": [
+      { "name": "Kakaopulver", "amount": 1, "unit": "EL" },
+      { "name": "Zimtpulver", "amount": 1, "unit": "TL" },
+      { "name": "Vanillepulver", "amount": 1, "unit": "TL" },
+      { "name": "Kurkumapulver", "amount": 1, "unit": "TL" },
+      { "name": "Pekannusskerne", "amount": 100, "unit": "g" },
+      { "name": "Haselnusskerne", "amount": 100, "unit": "g" },
+      { "name": "ungeschälte Mandeln", "amount": 100, "unit": "g" },
+      { "name": "Kürbiskerne", "amount": 100, "unit": "g" },
+      { "name": "Sonnenblumenkerne", "amount": 100, "unit": "g" },
+      { "name": "ungesüßte Kokos-Chips", "amount": 100, "unit": "g" },
+      { "name": "geschroteter Leinsamen", "amount": 100, "unit": "g" },
+      { "name": "Kakaobohnensplitter/Kakao-Nibs", "amount": 75, "unit": "g" },
+      { "name": "Sojaflocken", "amount": 100, "unit": "g" },
+      { "name": "Ahornsirup", "amount": 60, "unit": "g" },
+      { "name": "Eiweiß (Kl. M)", "amount": 6, "unit": "Stücke" }
+    ],
+    "nutrition": {
+      "calories": 262,
+      "protein": 11,
+      "carbs": 6,
+      "fat": 20
+    },
+    "steps": [
+      "Kakaopulver, Zimt, Vanille und Kurkuma in einer großen Schüssel sorgfältig mischen.",
+      "Pekannüsse, Haselnüsse, Mandeln, Kürbis- und Sonnenblumenkerne grob hacken und mit der Gewürzmischung mischen. Kokos-Chips, Sonnenblumenkerne, Leinsamen, Kakaobohnensplitter und Sojaflocken untermischen.",
+      "Ofen auf 140 Grad (Umluft 120 Grad) vorheizen. Ahornsirup und Eiweiß mit dem Schneebesen verquirlen, zur Nusskernmischung geben und mit einem Teigschaber sorgfältig mischen. Masse gleichmäßig auf zwei mit Backpapier begelegten Blechen verteilen und im heißen Ofen auf der mittleren Schiene 45-60 Min. backen, dabei alle 20 Min. mit dem Löffel wenden.",
+      "Müslimischung auf den Blechen abkühlen lassen, dann luftdicht verpacken."
+    ]
+  },
+  {
+    "name": "Mandelfladen mit Erbsen-Spinat und Ei",
+    "ingredients": [
+      { "name": "Öl", "amount": 1, "unit": "Stücke" },
+      { "name": "Eier (Kl. M)", "amount": 4, "unit": "Stücke" },
+      { "name": "Salz", "amount": 1, "unit": "Stücke" },
+      { "name": "Doppelrahmfrischkäse", "amount": 120, "unit": "g" },
+      { "name": "Flohsamenschalen", "amount": 2, "unit": "EL" },
+      { "name": "Mandelmehl", "amount": 2, "unit": "EL" },
+      { "name": "Weinstein-backpulver", "amount": 1, "unit": "TL" },
+      { "name": "TK-Blattspinat", "amount": 300, "unit": "g" },
+      { "name": "TK-Erbsen", "amount": 100, "unit": "g" },
+      { "name": "körniger Frischkäse", "amount": 75, "unit": "g" },
+      { "name": "Olivenöl", "amount": 1, "unit": "EL" }
+    ],
+    "nutrition": {
+      "calories": 574,
+      "protein": 38,
+      "carbs": 14,
+      "fat": 36
+    },
+    "steps": [
+      "Backofen auf 180 Grad (Umluft 160 Grad) vorheizen. Ein Backblech mit Backpapier belegen. Öl mit Küchenpapier darauf verstreichen. 2 Eiweiß und etwas Salz steif schlagen, beiseitestellen.",
+      "2 Eigelb und Frischkäse verrühren. Flohsamenschalen, Mandelmehl und Backpulver mischen und unterrühren. Eischnee in 2 Portionen unterheben. Teig zu 2 runden Fladen auf dem Blech verteilen und im Ofen 15 Min. backen.",
+      "Blattspinat auftauen, Erbsen mit kochendem Wasser überbrühen. Spinat ausdrücken und mit Erbsen, körnigem Frischkäse, Olivenöl und etwas Salz mischen.",
+      "Spinatmischung auf den Fladen verteilen, in der Mitte eine Mulde formen. 2 Eier einzeln aufschlagen, jeweils in die Mulden geben und 8-10 Min. backen."
+    ]
+  },
+  {
+    "name": "Gebackene Papaya mit Joghurt und Müsli",
+    "ingredients": [
+      { "name": "Bio-Limette", "amount": 1, "unit": "Stücke" },
+      { "name": "Ahornsirup", "amount": 1, "unit": "TL" },
+      { "name": "reife Papaya", "amount": 380, "unit": "g" },
+      { "name": "griechischer Sahnejoghurt", "amount": 200, "unit": "g" },
+      { "name": "Low-Carb-Müslimischung", "amount": 100, "unit": "g" }
+    ],
+    "nutrition": {
+      "calories": 453,
+      "protein": 15,
+      "carbs": 24,
+      "fat": 30
+    },
+    "steps": [
+      "Von der Limette 2 Tl Schale abreiben. 4 El Limettensaft auspressen, mit Limettenschale und Ahornsirup verrühren.",
+      "Ofen auf 220 Grad (Umluft 200 Grad) vorheizen. Papaya halbieren, Kerne herauslösen und beiseitelegen. Papayahälften in eine ofenfeste Form setzen, Schnittflächen mit der Limettenmischung beträufeln und im oberen Drittel 15-20 Min. backen.",
+      "Joghurt glatt rühren, Papayakerne nach Belieben untermischen. Papayahälften mit Joghurt und Müslimischung anrichten."
+    ]
+  },
+  {
+    "name": "Erdmandelwaffeln mit Grapefruits und Quark",
+    "ingredients": [
+      { "name": "gemahlene Erdmandeln", "amount": 150, "unit": "g" },
+      { "name": "Weinstein-backpulver", "amount": 1, "unit": "TL" },
+      { "name": "Zimtpulver", "amount": 0.5, "unit": "TL" },
+      { "name": "Salz", "amount": 1, "unit": "Stücke" },
+      { "name": "Eier (Kl. M)", "amount": 2, "unit": "Stücke" },
+      { "name": "Mandeldrink", "amount": 125, "unit": "ml" },
+      { "name": "Ahornsirup", "amount": 2, "unit": "EL" },
+      { "name": "Grapefruit", "amount": 1, "unit": "Stücke" },
+      { "name": "gemahlenes Vanillepulver", "amount": 0.5, "unit": "TL" },
+      { "name": "Speisequark (20% Fett)", "amount": 250, "unit": "g" },
+      { "name": "Öl für das Waffeleisen", "amount": 1, "unit": "Stücke" }
+    ],
+    "nutrition": {
+      "calories": 637,
+      "protein": 25,
+      "carbs": 51,
+      "fat": 31
+    },
+    "steps": [
+      "Erdmandeln, Backpulver, Zimt und 1 Prise Salz mischen. Eier, Mandeldrink und 1 El Ahornsirup verquirlen und mit der Erdmandelmischung zu einem glatten Teig verrühren.",
+      "Grapefruit so schälen, dass die weiße Haut entfernt wird. Filets zwischen den Trennhäuten herausschneiden, Saft auffangen. Grapefruitsaft mit Vanille, 1 El Ahornsirup und Quark verrühren.",
+      "Waffeleisen fetten und 4 Waffeln backen. Mit Quark und Grapefruitfilets anrichten."
+    ]
+  },
+  {
+    "name": "Low-Carb-Kürbisbrot",
+    "ingredients": [
+      { "name": "Kürbis", "amount": 375, "unit": "g" },
+      { "name": "Kokosmilch", "amount": 200, "unit": "ml" },
+      { "name": "Salz", "amount": 1, "unit": "TL" },
+      { "name": "gemahlene Mandeln", "amount": 200, "unit": "g" },
+      { "name": "gemahlene Flohsamenschalen", "amount": 50, "unit": "g" },
+      { "name": "Weinstein-backpulver", "amount": 2, "unit": "TL" },
+      { "name": "gemahlener Piment", "amount": 1, "unit": "TL" },
+      { "name": "Kürbiskerne", "amount": 60, "unit": "g" },
+      { "name": "Zitronensaft", "amount": 1, "unit": "EL" },
+      { "name": "Eier (Kl. M)", "amount": 4, "unit": "Stücke" }
+    ],
+    "nutrition": {
+      "calories": 160,
+      "protein": 6,
+      "carbs": 3,
+      "fat": 12
+    },
+    "steps": [
+      "Kürbis schälen, Kerne entfernen, 300 g Fruchtfleisch abwiegen. Mit Kokosmilch und Salz aufkochen und 10-15 Min. weich dünsten. 10 Min. abkühlen lassen.",
+      "Mandeln, Flohsamenschalen, Backpulver und Piment mischen. 40 g Kürbiskerne hacken und untermischen.",
+      "Ofen auf 200 Grad (Umluft 180 Grad) vorheizen. Kürbis-Kokos-Mischung mit Zitronensaft fein pürieren. Eier und Mandelmischung unterrühren. Teig in eine Kastenform füllen, mit restlichen Kürbiskernen bestreuen.",
+      "Im Ofen 1:10 Std. backen, im ausgeschalteten Ofen 15 Min. nachbacken und auskühlen lassen."
+    ]
+  },
+  {
+    "name": "Kirsch-Bananen-Konfitüre mit Chia-Samen",
+    "ingredients": [
+      { "name": "grüne Bananen", "amount": 2, "unit": "Stücke" },
+      { "name": "TK-Sauerkirschen", "amount": 300, "unit": "g" },
+      { "name": "Kokosblütenzucker", "amount": 50, "unit": "g" },
+      { "name": "Naturvanillepulver", "amount": 1, "unit": "TL" },
+      { "name": "Chia-Samen", "amount": 25, "unit": "g" }
+    ],
+    "nutrition": {
+      "calories": 14,
+      "protein": 0,
+      "carbs": 3,
+      "fat": 0
+    },
+    "steps": [
+      "Bananen schälen und in Stücke schneiden. Mit Kirschen, Kokosblütenzucker und Vanille aufkochen und 5 Min. kochen lassen.",
+      "Mischung pürieren. Chia-Samen zugeben, unter Rühren aufkochen und weitere 5 Min. kochen lassen.",
+      "Randvoll in Gläser füllen und abkühlen lassen."
+    ]
+  },
+  {
+    "name": "Schaum-Omeletts mit Avocado und Lachs",
+    "ingredients": [
+      { "name": "Mini-Salatgurken", "amount": 2, "unit": "Stücke" },
+      { "name": "Avocado", "amount": 1, "unit": "Stücke" },
+      { "name": "Zitronensaft", "amount": 2, "unit": "TL" },
+      { "name": "Graved Lachs oder Räucherlachs", "amount": 100, "unit": "g" },
+      { "name": "Eiweiß (Kl. M)", "amount": 6, "unit": "Stücke" },
+      { "name": "Pfeffer", "amount": 1, "unit": "Stücke" },
+      { "name": "Salz", "amount": 1, "unit": "Stücke" },
+      { "name": "Öl zum Braten", "amount": 2, "unit": "TL" },
+      { "name": "Schnittlauchröllchen", "amount": 2, "unit": "EL" },
+      { "name": "Gartenkresse", "amount": 1, "unit": "Stücke" }
+    ],
+    "nutrition": {
+      "calories": 281,
+      "protein": 24,
+      "carbs": 4,
+      "fat": 17
+    },
+    "steps": [
+      "Gurken in dünne Längsscheiben schneiden. Avocado in Scheiben schneiden, mit Zitronensaft beträufeln. Lachs in Streifen schneiden.",
+      "Eiweiß mit Pfeffer und Salz schaumig schlagen. Öl in einer Pfanne erhitzen, die Hälfte des Eiweiß hineingeben, mit Schnittlauch bestreuen und braten. Ein zweites Omelett ebenso braten.",
+      "Omeletts mit Lachs, Gurken und Avocado anrichten, Kresse darüberstreuen."
+    ]
+  },
+  {
+    "name": "Kürbisbrot mit Cashew-Aufstrich und Ei",
+    "ingredients": [
+      { "name": "Kreuzkümmelsaat", "amount": 1, "unit": "TL" },
+      { "name": "Salz", "amount": 1, "unit": "Stücke" },
+      { "name": "Knoblauchzehe", "amount": 1, "unit": "Stücke" },
+      { "name": "Cashewkernmus", "amount": 60, "unit": "g" },
+      { "name": "Olivenöl", "amount": 1, "unit": "EL" },
+      { "name": "griechischer Sahnejoghurt", "amount": 30, "unit": "g" },
+      { "name": "Zitronensaft", "amount": 2, "unit": "TL" },
+      { "name": "Kirschtomaten", "amount": 100, "unit": "g" },
+      { "name": "Rauke", "amount": 1, "unit": "Stücke" },
+      { "name": "Weißweinessig", "amount": 1, "unit": "EL" },
+      { "name": "Eier (Kl. M)", "amount": 2, "unit": "Stücke" },
+      { "name": "Kürbisbrot", "amount": 4, "unit": "Stücke" },
+      { "name": "Za'atar", "amount": 2, "unit": "TL" }
+    ],
+    "nutrition": {
+      "calories": 532,
+      "protein": 22,
+      "carbs": 12,
+      "fat": 40
+    },
+    "steps": [
+      "Kreuzkümmel mit Salz im Mörser zererkleinern. Knoblauch hacken. Cashewmus, Öl, Joghurt, Kreuzkümmelsalz und Knoblauch verrühren, mit Salz und Zitronensaft abschmecken. Tomaten vierteln, Rauke waschen.",
+      "Wasser und Essig in einem Topf erhitzen, Eier nacheinander hineingeben und 5 Min. pochieren.",
+      "Brotscheiben mit Cashew-Aufstrich bestreichen, Tomaten, Rauke und Eier darauf anrichten. Mit Za'atar bestreuen."
+    ]
+  },
+  {
+    "name": "Kotelett mit Rotkohl-Slaw",
+    "ingredients": [
+      { "name": "Kümmelsaat", "amount": 1, "unit": "TL" },
+      { "name": "Salz", "amount": 1, "unit": "Stücke" },
+      { "name": "Rotkohl", "amount": 250, "unit": "g" },
+      { "name": "rote Zwiebel", "amount": 1, "unit": "Stücke" },
+      { "name": "Joghurt", "amount": 50, "unit": "g" },
+      { "name": "Mayonnaise", "amount": 30, "unit": "g" },
+      { "name": "Senf", "amount": 1, "unit": "TL" },
+      { "name": "säuerlicher Apfel", "amount": 0.5, "unit": "Stücke" },
+      { "name": "Zitronensaft", "amount": 1, "unit": "EL" },
+      { "name": "Möhre", "amount": 100, "unit": "g" },
+      { "name": "Staudensellerie", "amount": 120, "unit": "g" },
+      { "name": "Schweinekoteletts", "amount": 2, "unit": "Stücke" },
+      { "name": "Pfeffer", "amount": 1, "unit": "Stücke" },
+      { "name": "Muskatnuss", "amount": 1, "unit": "Stücke" },
+      { "name": "Haselnussblättchen", "amount": 30, "unit": "g" },
+      { "name": "Rapsöl", "amount": 1, "unit": "EL" },
+      { "name": "krause Petersilie", "amount": 4, "unit": "Stücke" }
+    ],
+    "nutrition": {
+      "calories": 754,
+      "protein": 52,
+      "carbs": 17,
+      "fat": 50
+    },
+    "steps": [
+      "Kümmelsalz herstellen. Rotkohl in feine Streifen hobeln, mit Zwiebelringen mischen, mit Kümmelsalz bestreuen und 2-3 Min. durchkneten.",
+      "Joghurt, Mayonnaise und Senf verrühren. Apfel, Möhre und Sellerie in Stifte hobeln bzw. schneiden und mit Zitronensaft unter die Joghurtsauce heben. Rotkohl untermischen und 30 Min. ziehen lassen.",
+      "Koteletts würzen. Nussblättchen ohne Fett rösten. Öl erhitzen, Koteletts von jeder Seite 5-6 Min. braten. Mit Slaw und Nussblättchen anrichten."
+    ]
+  },
+  {
+    "name": "Wirsing-Linsen mit Fischstäbchen",
+    "ingredients": [
+      { "name": "Wirsingkohl", "amount": 300, "unit": "g" },
+      { "name": "Schalotten", "amount": 2, "unit": "Stücke" },
+      { "name": "Rapskernöl", "amount": 5, "unit": "EL" },
+      { "name": "Berglinsen", "amount": 60, "unit": "g" },
+      { "name": "Lorbeerblatt", "amount": 1, "unit": "Stücke" },
+      { "name": "Gemüsebrühe", "amount": 150, "unit": "ml" },
+      { "name": "gepufferter Amaranth", "amount": 50, "unit": "g" },
+      { "name": "Bio-Zitronenschale", "amount": 1, "unit": "TL" },
+      { "name": "Thymian", "amount": 1, "unit": "TL" },
+      { "name": "Eier (Kl. M)", "amount": 2, "unit": "Stücke" },
+      { "name": "Mandelmehl oder Leinmehl", "amount": 4, "unit": "EL" },
+      { "name": "Seelachsfilet", "amount": 400, "unit": "g" },
+      { "name": "Crème fraîche", "amount": 60, "unit": "g" },
+      { "name": "Senf", "amount": 2, "unit": "TL" }
+    ],
+    "nutrition": {
+      "calories": 809,
+      "protein": 60,
+      "carbs": 34,
+      "fat": 43
+    },
+    "steps": [
+      "Wirsing schneiden, Schalotten würfeln. Schalotten in Öl dünsten, Linsen, Lorbeer und Brühe zugeben und 15 Min. kochen.",
+      "Amaranth, Zitronenschale und Thymian zerkleinern. Eier verquirlen, Mehl auf einen Teller geben. Fisch in Streifen schneiden. Wirsing unter die Linsen mischen und weitere 15 Min. kochen.",
+      "Fisch in Mehl, Ei und Amaranth panieren. Im Ofen bei 220 Grad 12-15 Min. backen.",
+      "Crème fraîche und Senf unter die Linsen rühren und mit den Fischstäbchen servieren."
+    ]
+  },
+  {
+    "name": "Oliven-Ciabatta-Brötchen",
+    "ingredients": [
+      { "name": "schwarze Oliven", "amount": 40, "unit": "g" },
+      { "name": "Kokosmehl", "amount": 60, "unit": "g" },
+      { "name": "Flohsamenschalen", "amount": 15, "unit": "g" },
+      { "name": "italienische Kräuter", "amount": 3, "unit": "TL" },
+      { "name": "Salz", "amount": 1, "unit": "Stücke" },
+      { "name": "Weinsteinbackpulver", "amount": 2, "unit": "TL" },
+      { "name": "Apfelessig", "amount": 3, "unit": "EL" },
+      { "name": "Olivenöl", "amount": 2, "unit": "EL" },
+      { "name": "Eiweiß (Kl. M)", "amount": 4, "unit": "Stücke" }
+    ],
+    "nutrition": {
+      "calories": 162,
+      "protein": 8,
+      "carbs": 5,
+      "fat": 10
+    },
+    "steps": [
+      "Oliven hacken. Trockene Zutaten mischen, Essig, Öl, Eiweiß und 100 ml kochendes Wasser unterrühren. 10 Min. quellen lassen.",
+      "Teig in 4 Brötchen formen, auf ein Blech legen, mit Kokosmehl und Kräutern bestreuen und im Ofen bei 200 Grad 30 Min. backen."
+    ]
+  },
+  {
+    "name": "Bohnensuppe mit Wirsing",
+    "ingredients": [
+      { "name": "Staudensellerie", "amount": 150, "unit": "g" },
+      { "name": "Zwiebel", "amount": 1, "unit": "Stücke" },
+      { "name": "Knoblauchzehe", "amount": 1, "unit": "Stücke" },
+      { "name": "Wirsingkohl", "amount": 300, "unit": "g" },
+      { "name": "Olivenöl", "amount": 1, "unit": "EL" },
+      { "name": "stückige Tomaten mit Kräutern", "amount": 400, "unit": "g" },
+      { "name": "Gemüsebrühewürfel", "amount": 1, "unit": "Stücke" },
+      { "name": "Lorbeerblätter", "amount": 2, "unit": "Stücke" },
+      { "name": "weiße Bohnen (Dose)", "amount": 425, "unit": "g" },
+      { "name": "Parmesan", "amount": 60, "unit": "g" },
+      { "name": "Aceto balsamico", "amount": 2, "unit": "EL" }
+    ],
+    "nutrition": {
+      "calories": 232,
+      "protein": 13,
+      "carbs": 17,
+      "fat": 10
+    },
+    "steps": [
+      "Sellerie, Zwiebel, Knoblauch und Kohl zerkleinern. In Öl an dünsten, Tomaten, Brühe und Lorbeer zugeben, aufkochen und 10 Min. kochen.",
+      "Bohnen abspülen und mit Essig zur Suppe geben. Mit Parmesan und Sellerieblättchen anrichten."
+    ]
+  },
+  {
+    "name": "Butternuss-Lauch-„Risotto“",
+    "ingredients": [
+      { "name": "Butternusskürbis", "amount": 300, "unit": "g" },
+      { "name": "Olivenöl", "amount": 3, "unit": "EL" },
+      { "name": "Salz", "amount": 1, "unit": "Stücke" },
+      { "name": "Blumenkohl", "amount": 300, "unit": "g" },
+      { "name": "Lauch", "amount": 250, "unit": "g" },
+      { "name": "Salbeiblätter", "amount": 8, "unit": "Stücke" },
+      { "name": "Gemüsebrühe", "amount": 100, "unit": "ml" },
+      { "name": "Bergkäse", "amount": 75, "unit": "g" },
+      { "name": "Crème fraîche", "amount": 75, "unit": "g" },
+      { "name": "Zitronensaft", "amount": 2, "unit": "EL" },
+      { "name": "Cayennepfeffer", "amount": 1, "unit": "Stücke" }
+    ],
+    "nutrition": {
+      "calories": 484,
+      "protein": 18,
+      "carbs": 12,
+      "fat": 37
+    },
+    "steps": [
+      "Kürbis würfeln, mit 1 El Öl und Salz mischen und im Ofen bei 220 Grad 20 Min. braten.",
+      "Blumenkohl reisgroß zerkleinern, Lauch in Ringe schneiden. Salbei in 2 El Öl braten und herausnehmen. Lauch an dünsten, Blumenkohlreis und Brühe zugeben und 15 Min. dünsten.",
+      "Hälfte des Kürbis zerdrücken, mit Crème fraîche und Hälfte des Käses unter den Risotto rühren. Mit Zitronensaft und Cayennepfeffer abschmecken."
+    ]
+  },
+  {
+    "name": "Auberginen-Spinat-Röllchen",
+    "ingredients": [
+      { "name": "Zwiebeln", "amount": 100, "unit": "g" },
+      { "name": "Knoblauchzehen", "amount": 2, "unit": "Stücke" },
+      { "name": "Olivenöl", "amount": 5, "unit": "EL" },
+      { "name": "TK-Blattspinat", "amount": 250, "unit": "g" },
+      { "name": "Auberginen", "amount": 2, "unit": "Stücke" },
+      { "name": "Ricotta", "amount": 150, "unit": "g" },
+      { "name": "Parmesan", "amount": 30, "unit": "g" },
+      { "name": "Eigelb (Kl. M)", "amount": 2, "unit": "Stücke" },
+      { "name": "Mandeln (geröstet)", "amount": 30, "unit": "g" },
+      { "name": "Zitronenschale", "amount": 1, "unit": "TL" },
+      { "name": "stückige Tomaten", "amount": 400, "unit": "g" },
+      { "name": "Aceto balsamico", "amount": 1, "unit": "EL" },
+      { "name": "Basilikum", "amount": 4, "unit": "Stücke" }
+    ],
+    "nutrition": {
+      "calories": 671,
+      "protein": 25,
+      "carbs": 16,
+      "fat": 52
+    },
+    "steps": [
+      "Zwiebeln und Knoblauch dünsten, Spinat zugeben. Auberginen in Scheiben schneiden, mit Öl beträufeln und im Ofen 15 Min. backen.",
+      "Ricotta, Parmesan, Eigelb, Mandeln, Zitronenschale und Spinat mischen. Tomatensauce mit Zwiebeln und Tomaten kochen.",
+      "Auberginen mit Spinat-Ricotta bestreichen, einrollen, in die Sauce setzen und im Ofen 15-20 Min. backen."
+    ]
+  },
+  {
+    "name": "Kabeljaupäckchen mit Pistazien-Gremolata",
+    "ingredients": [
+      { "name": "Knollensellerie", "amount": 600, "unit": "g" },
+      { "name": "Olivenöl", "amount": 3, "unit": "EL" },
+      { "name": "Schalotten", "amount": 2, "unit": "Stücke" },
+      { "name": "Knoblauchzehe", "amount": 1, "unit": "Stücke" },
+      { "name": "Fenchelknolle", "amount": 350, "unit": "g" },
+      { "name": "Spitzpaprika", "amount": 2, "unit": "Stücke" },
+      { "name": "Paprikapulver", "amount": 1, "unit": "TL" },
+      { "name": "Fenchelsaat", "amount": 1, "unit": "TL" },
+      { "name": "Kabeljaufilets", "amount": 360, "unit": "g" },
+      { "name": "Pistazien", "amount": 50, "unit": "g" },
+      { "name": "Bio-Zitrone", "amount": 1, "unit": "Stücke" },
+      { "name": "Petersilie und Dill", "amount": 8, "unit": "Stücke" },
+      { "name": "Crème fraîche", "amount": 60, "unit": "g" }
+    ],
+    "nutrition": {
+      "calories": 661,
+      "protein": 44,
+      "carbs": 20,
+      "fat": 40
+    },
+    "steps": [
+      "Sellerie würfeln und in Öl weich dünsten. Gemüse mit Paprikaöl mischen, auf Backpapier geben.",
+      "Fisch auf das Gemüse legen, im Päckchen im Ofen 18-20 Min. backen.",
+      "Gremolata aus Pistazien, Zitrone und Kräutern zubereiten. Sellerie stampfen, mit Crème fraîche und Dill verfeinern und mit Fisch servieren."
+    ]
+  },
+  {
+    "name": "Knusperschnitzel auf Tomaten-Zucchetti",
+    "ingredients": [
+      { "name": "Kirschtomaten", "amount": 300, "unit": "g" },
+      { "name": "Olivenöl", "amount": 1, "unit": "EL" },
+      { "name": "Kokosblütenzucker", "amount": 1, "unit": "TL" },
+      { "name": "Zucchini", "amount": 500, "unit": "g" },
+      { "name": "Leinmehl", "amount": 1, "unit": "EL" },
+      { "name": "Ei (Kl. M)", "amount": 1, "unit": "Stücke" },
+      { "name": "gemahlene Mandeln", "amount": 50, "unit": "g" },
+      { "name": "Parmesan", "amount": 40, "unit": "g" },
+      { "name": "Schweineschnitzel", "amount": 300, "unit": "g" },
+      { "name": "Rapsöl", "amount": 4, "unit": "EL" }
+    ],
+    "nutrition": {
+      "calories": 693,
+      "protein": 53,
+      "carbs": 13,
+      "fat": 44
+    },
+    "steps": [
+      "Tomaten im Ofen 45 Min. trocknen. Zucchini in Spiralnudeln schneiden und abtropfen lassen.",
+      "Schnitzel plattieren, in Leinmehl, Ei und Parmesan-Mandeln panieren und braten.",
+      "Zucchinispiralen kurz in kochendem Wasser garen und mit Tomaten und Schnitzeln anrichten."
+    ]
+  },
+  {
+    "name": "Sellerie-Bauernfrühstück",
+    "ingredients": [
+      { "name": "Bio-Salatgurke", "amount": 100, "unit": "g" },
+      { "name": "Gewürzgurke", "amount": 100, "unit": "g" },
+      { "name": "Gewürzgurkensud", "amount": 2, "unit": "EL" },
+      { "name": "körniger Senf", "amount": 2, "unit": "TL" },
+      { "name": "Knollensellerie", "amount": 600, "unit": "g" },
+      { "name": "Zwiebel", "amount": 1, "unit": "Stücke" },
+      { "name": "Rapskernöl", "amount": 2, "unit": "EL" },
+      { "name": "Speckwürfel", "amount": 100, "unit": "g" },
+      { "name": "Eier (Kl. M)", "amount": 4, "unit": "Stücke" },
+      { "name": "Schlagsahne", "amount": 60, "unit": "ml" },
+      { "name": "Majoran", "amount": 2, "unit": "TL" }
+    ],
+    "nutrition": {
+      "calories": 563,
+      "protein": 25,
+      "carbs": 10,
+      "fat": 43
+    },
+    "steps": [
+      "Gurken würfeln und mit Sud und Senf zu einem Häckerle verrühren.",
+      "Sellerie und Zwiebel würfeln. Mit Speck in Öl 15-20 Min. braten.",
+      "Eier und Sahne verquirlen, mit Majoran über den Sellerie gießen, stocken lassen und mit dem Gurkenhäckerle anrichten."
+    ]
+  },
+  {
+    "name": "Zucchini-Kürbis-Buletten mit Tomatensalat",
+    "ingredients": [
+      { "name": "Butternusskürbis", "amount": 200, "unit": "g" },
+      { "name": "Zucchini", "amount": 250, "unit": "g" },
+      { "name": "Schalotten", "amount": 2, "unit": "Stücke" },
+      { "name": "Halloumi", "amount": 200, "unit": "g" },
+      { "name": "Ei (Kl. M)", "amount": 1, "unit": "Stücke" },
+      { "name": "Currypulver", "amount": 1, "unit": "TL" },
+      { "name": "Flohsamenschalen", "amount": 1, "unit": "TL" },
+      { "name": "Strauchtomaten", "amount": 300, "unit": "g" },
+      { "name": "Papaya", "amount": 200, "unit": "g" },
+      { "name": "Koriandergrün", "amount": 8, "unit": "Stücke" },
+      { "name": "Bio-Limette", "amount": 1, "unit": "Stücke" },
+      { "name": "Sriracha-Sauce", "amount": 2, "unit": "TL" },
+      { "name": "Rapsöl", "amount": 3, "unit": "EL" },
+      { "name": "Baby-Blattspinat", "amount": 50, "unit": "g" }
+    ],
+    "nutrition": {
+      "calories": 618,
+      "protein": 30,
+      "carbs": 20,
+      "fat": 43
+    },
+    "steps": [
+      "Kürbis und Zucchini raspeln, salzen und abtropfen lassen. Halloumi raspeln.",
+      "Aus Gemüseraspel, Halloumi, Ei, Schalotten, Curry und Flohsamenschalen Buletten formen und in Öl braten.",
+      "Tomaten, Papaya, Spinat und Limetten-Sriracha-Dressing vermengen und dazu servieren."
+    ]
+  },
+  {
+    "name": "Hähnchencurry mit Mango",
+    "ingredients": [
+      { "name": "Schalotten", "amount": 50, "unit": "g" },
+      { "name": "Ingwer", "amount": 10, "unit": "g" },
+      { "name": "Knoblauchzehen", "amount": 2, "unit": "Stücke" },
+      { "name": "Hähnchenbrustfilet", "amount": 300, "unit": "g" },
+      { "name": "grüne Bohnen", "amount": 300, "unit": "g" },
+      { "name": "Zucchini", "amount": 250, "unit": "g" },
+      { "name": "Möhre", "amount": 120, "unit": "g" },
+      { "name": "Rapskernöl", "amount": 2, "unit": "EL" },
+      { "name": "grüne Currypaste", "amount": 2, "unit": "TL" },
+      { "name": "Kokosdrink", "amount": 300, "unit": "ml" },
+      { "name": "Sojasauce", "amount": 3, "unit": "EL" },
+      { "name": "TK-Mangowürfel", "amount": 150, "unit": "g" },
+      { "name": "Limettensaft", "amount": 3, "unit": "EL" }
+    ],
+    "nutrition": {
+      "calories": 450,
+      "protein": 43,
+      "carbs": 28,
+      "fat": 15
+    },
+    "steps": [
+      "Fleisch und Gemüse zerkleinern. Bohnen vorkochen.",
+      "Fleisch anbraten, Gemüse und Gewürze mitrösten. Mit Kokosdrink und Sojasauce ablöschen und kochen.",
+      "Mango und Bohnen unterheben, mit Limettensaft abschmecken."
+    ]
+  },
+  {
+    "name": "Wirsingröllchen",
+    "ingredients": [
+      { "name": "Wirsing", "amount": 1000, "unit": "g" },
+      { "name": "Petersilienwurzeln", "amount": 200, "unit": "g" },
+      { "name": "Schalotten", "amount": 100, "unit": "g" },
+      { "name": "Öl", "amount": 3, "unit": "EL" },
+      { "name": "Walnusskerne", "amount": 40, "unit": "g" },
+      { "name": "gemischtes Hack", "amount": 500, "unit": "g" },
+      { "name": "Ei (Kl. M)", "amount": 1, "unit": "Stücke" },
+      { "name": "Majoran", "amount": 1, "unit": "TL" },
+      { "name": "Flohsamenschalen", "amount": 2, "unit": "TL" },
+      { "name": "Fleischbrühe", "amount": 150, "unit": "ml" },
+      { "name": "saure Sahne", "amount": 100, "unit": "g" }
+    ],
+    "nutrition": {
+      "calories": 564,
+      "protein": 34,
+      "carbs": 11,
+      "fat": 39
+    },
+    "steps": [
+      "Wirsingblätter blanchieren. Hack mit Schalotten, Nüssen, Ei und Gewürzen verkneten, in die Blätter wickeln und rollen.",
+      "Röllchen anbraten, herausnehmen. Restlichen Wirsing und Wurzeln andünsten, Röllchen auflegen, Brühe zugeben und 45 Min. schmoren.",
+      "Sahne unter den Kohl pürieren und Röllchen darauf anrichten."
+    ]
+  },
+  {
+    "name": "Fischfrikadelle mit Selleriesalat",
+    "ingredients": [
+      { "name": "Bio-Zitrone", "amount": 1, "unit": "Stücke" },
+      { "name": "Mayonnaise", "amount": 40, "unit": "g" },
+      { "name": "Magermilchjoghurt", "amount": 60, "unit": "g" },
+      { "name": "Staudensellerie", "amount": 200, "unit": "g" },
+      { "name": "Rote Bete", "amount": 200, "unit": "g" },
+      { "name": "Rapsöl", "amount": 3, "unit": "EL" },
+      { "name": "Frühlingszwiebeln", "amount": 2, "unit": "Stücke" },
+      { "name": "Rotbarschfilet", "amount": 300, "unit": "g" },
+      { "name": "Flohsamenschalen", "amount": 2, "unit": "TL" }
+    ],
+    "nutrition": {
+      "calories": 521,
+      "protein": 30,
+      "carbs": 12,
+      "fat": 36
+    },
+    "steps": [
+      "Selleriesalat aus Joghurt, Mayo, Zitrone und Sellerie anrühren. Rote Bete in Stifte hobeln.",
+      "Fisch fein würfeln, mit Frühlingszwiebeln und Flohsamenschalen mischen, Frikadellen formen.",
+      "Frikadellen in Öl braten, dabei Rote-Bete-Blätter mitgar braten."
+    ]
+  },
+  {
+    "name": "Ossobuco mit „Polenta“ und Spitzkohl",
+    "ingredients": [
+      { "name": "Zwiebeln", "amount": 150, "unit": "g" },
+      { "name": "Knoblauchzehen", "amount": 2, "unit": "Stücke" },
+      { "name": "Staudensellerie", "amount": 250, "unit": "g" },
+      { "name": "Möhre", "amount": 130, "unit": "g" },
+      { "name": "Bio-Zitrone", "amount": 1, "unit": "Stücke" },
+      { "name": "Kalbsbeinscheiben", "amount": 1200, "unit": "g" },
+      { "name": "Mandelmehl", "amount": 40, "unit": "g" },
+      { "name": "Rapsöl", "amount": 6, "unit": "EL" },
+      { "name": "Fleischbrühe", "amount": 500, "unit": "ml" },
+      { "name": "Spitzkohl", "amount": 800, "unit": "g" },
+      { "name": "Hühnerbrühe", "amount": 300, "unit": "ml" },
+      { "name": "Vollmilch", "amount": 200, "unit": "ml" },
+      { "name": "gemahlene Mandeln", "amount": 200, "unit": "g" },
+      { "name": "Parmesan", "amount": 40, "unit": "g" }
+    ],
+    "nutrition": {
+      "calories": 953,
+      "protein": 67,
+      "carbs": 17,
+      "fat": 62
+    },
+    "steps": [
+      "Beinscheiben in Mehl wenden, anbraten. Gemüse und Brühe zugeben und 1:45 Std. schmoren.",
+      "Gremolata aus Mandeln, Zitronenschale und Kräutern herstellen. Spitzkohl im Ofen 20 Min. backen.",
+      "Aus Hühnerbrühe, Milch, Mandeln und Parmesan eine falsche Polenta kochen und servieren."
+    ]
+  },
+  {
+    "name": "Lammgulasch mit Roter Bete und Nudeln",
+    "ingredients": [
+      { "name": "Lammgulasch", "amount": 800, "unit": "g" },
+      { "name": "Zwiebeln", "amount": 250, "unit": "g" },
+      { "name": "Rote Bete", "amount": 600, "unit": "g" },
+      { "name": "Hühnerbrühe", "amount": 500, "unit": "ml" },
+      { "name": "Rotweinessig", "amount": 5, "unit": "EL" },
+      { "name": "Friséesalat", "amount": 1, "unit": "Stücke" },
+      { "name": "Rote-Linsen-Nudeln", "amount": 150, "unit": "g" },
+      { "name": "Meerrettich", "amount": 2, "unit": "TL" }
+    ],
+    "nutrition": {
+      "calories": 624,
+      "protein": 54,
+      "carbs": 33,
+      "fat": 27
+    },
+    "steps": [
+      "Fleisch scharf anbraten. Zwiebeln und Brühe zugeben, 30 Min. schmoren.",
+      "Rote Bete in Spalten schneiden, zugeben und weitere 1 Std. schmoren.",
+      "Mit gekochten Linsen-Nudeln, Friséesalat und Meerrettich servieren."
+    ]
+  },
+  {
+    "name": "Geschmorte Zwiebeln mit Salsiccia-Füllung",
+    "ingredients": [
+      { "name": "Gemüsezwiebeln", "amount": 750, "unit": "g" },
+      { "name": "Salsiccia-Bratwürste", "amount": 300, "unit": "g" },
+      { "name": "Ei (Kl. M)", "amount": 1, "unit": "Stücke" },
+      { "name": "Flohsamenschalen", "amount": 2, "unit": "TL" },
+      { "name": "Fleischbrühe", "amount": 200, "unit": "ml" },
+      { "name": "Blumenkohl", "amount": 600, "unit": "g" },
+      { "name": "Schmand", "amount": 150, "unit": "g" }
+    ],
+    "nutrition": {
+      "calories": 738,
+      "protein": 24,
+      "carbs": 20,
+      "fat": 58
+    },
+    "steps": [
+      "Zwiebeln kochen, aushöhlen. Hack aus Salsiccia mit Ei und Flohsamenschalen mischen und in die Zwiebeln füllen.",
+      "Im Ofen in Brühe 45 Min. backen.",
+      "Blumenkohl dämpfen, stampfen, mit Schmand verfeinern und dazu servieren."
+    ]
+  },
+  {
+    "name": "Rote-Bete-Rösti mit Sauerkrautsalat",
+    "ingredients": [
+      { "name": "Rote Bete", "amount": 250, "unit": "g" },
+      { "name": "Knollensellerie", "amount": 150, "unit": "g" },
+      { "name": "Ei (Kl. M)", "amount": 1, "unit": "Stücke" },
+      { "name": "Kapern", "amount": 2, "unit": "EL" },
+      { "name": "Goldleinsamen", "amount": 30, "unit": "g" },
+      { "name": "Frischkostsauerkraut", "amount": 200, "unit": "g" },
+      { "name": "Radicchio", "amount": 0.5, "unit": "Stücke" },
+      { "name": "Haselnussblättchen", "amount": 3, "unit": "EL" }
+    ],
+    "nutrition": {
+      "calories": 521,
+      "protein": 15,
+      "carbs": 17,
+      "fat": 39
+    },
+    "steps": [
+      "Rote Bete und Sellerie raspeln, mit Ei, Kapern und Leinsamen mischen.",
+      "Sauerkrautsalat aus Sauerkraut, Radicchio und Dressing anrühren.",
+      "Rösti in einer Pfanne von beiden Seiten ausbacken und mit Sauerkrautsalat und geriebenem Meerrettich servieren."
+    ]
+  },
+  {
+    "name": "Rotkohlspalten mit Pastinaken-Sellerie-Creme",
+    "ingredients": [
+      { "name": "Rotkohl", "amount": 800, "unit": "g" },
+      { "name": "Pastinaken", "amount": 250, "unit": "g" },
+      { "name": "Knollensellerie", "amount": 300, "unit": "g" },
+      { "name": "Mandelmus", "amount": 3, "unit": "EL" },
+      { "name": "Sonnenblumenkerne", "amount": 30, "unit": "g" }
+    ],
+    "nutrition": {
+      "calories": 411,
+      "protein": 9,
+      "carbs": 22,
+      "fat": 29
+    },
+    "steps": [
+      "Rotkohlspalten anbraten, mit Brühe ablöschen und 40 Min. schmoren.",
+      "Pastinaken und Sellerie weich dünsten, mit Mandelmus pürieren.",
+      "Mit gerösteten Sonnenblumenkernen und Rotkohl anrichten."
+    ]
+  },
+  {
+    "name": "Heilbutt mit Rosenkohl und Joghurtsauce",
+    "ingredients": [
+      { "name": "Magermilchjoghurt", "amount": 150, "unit": "g" },
+      { "name": "Rosenkohl", "amount": 400, "unit": "g" },
+      { "name": "Möhre", "amount": 150, "unit": "g" },
+      { "name": "Knollensellerie", "amount": 200, "unit": "g" },
+      { "name": "Heilbuttfilet", "amount": 350, "unit": "g" },
+      { "name": "Haselnussblättchen", "amount": 30, "unit": "g" }
+    ],
+    "nutrition": {
+      "calories": 302,
+      "protein": 24,
+      "carbs": 8,
+      "fat": 17
+    },
+    "steps": [
+      "Rosenkohl, Möhren und Sellerie anbraten und in Brühe garen.",
+      "Fisch in Butterschmalz braten.",
+      "Mit Joghurtsauce und Haselnüssen anrichten."
+    ]
+  },
+  {
+    "name": "Broccoli-Schinken-Auflauf mit Kichererbsennudeln",
+    "ingredients": [
+      { "name": "Kochschinken", "amount": 150, "unit": "g" },
+      { "name": "Broccoli", "amount": 500, "unit": "g" },
+      { "name": "Gemüsebrühe", "amount": 300, "unit": "ml" },
+      { "name": "Kichererbsen-Pasta", "amount": 80, "unit": "g" },
+      { "name": "Schmand", "amount": 125, "unit": "g" },
+      { "name": "Gouda", "amount": 100, "unit": "g" }
+    ],
+    "nutrition": {
+      "calories": 625,
+      "protein": 44,
+      "carbs": 25,
+      "fat": 35
+    },
+    "steps": [
+      "Brühe aufkochen, Pasta, Broccoli, Schinken und Schmand zugeben.",
+      "In eine Auflaufform füllen, mit Gouda bestreuen und im Ofen bei 180 Grad 30 Min. überbacken."
+    ]
+  },
+  {
+    "name": "Drumsticks mit Chinakohlsalat",
+    "ingredients": [
+      { "name": "Hähnchenunterschenkel", "amount": 500, "unit": "g" },
+      { "name": "Chinakohl", "amount": 400, "unit": "g" },
+      { "name": "Magermilchjoghurt", "amount": 75, "unit": "g" },
+      { "name": "Mayonnaise", "amount": 3, "unit": "EL" },
+      { "name": "Erdnusskerne", "amount": 2, "unit": "EL" }
+    ],
+    "nutrition": {
+      "calories": 631,
+      "protein": 29,
+      "carbs": 13,
+      "fat": 48
+    },
+    "steps": [
+      "Drumsticks marinieren und im Ofen bei 220 Grad 35-40 Min. braten.",
+      "Chinakohl mit Joghurt, Mayo und Erdnüssen zu einem Salat verarbeiten und dazu servieren."
+    ]
+  },
+  {
+    "name": "Rindersteaks mit Broccoli-Linsen-Gemüse",
+    "ingredients": [
+      { "name": "Parmesan", "amount": 30, "unit": "g" },
+      { "name": "Broccoli", "amount": 300, "unit": "g" },
+      { "name": "Kirschtomaten", "amount": 120, "unit": "g" },
+      { "name": "gegarte Linsen", "amount": 180, "unit": "g" },
+      { "name": "Rinder-Minutensteaks", "amount": 320, "unit": "g" }
+    ],
+    "nutrition": {
+      "calories": 545,
+      "protein": 54,
+      "carbs": 25,
+      "fat": 23
+    },
+    "steps": [
+      "Steaks kurz scharf anbraten.",
+      "Broccoli und Tomaten anbraten, Linsen unterheben.",
+      "Mit Steaks und Parmesanspänen anrichten."
+    ]
+  },
+  {
+    "name": "Low-Carb-Strammer-Max",
+    "ingredients": [
+      { "name": "Eiweiß-Toastbrötchen", "amount": 130, "unit": "g" },
+      { "name": "Eier", "amount": 4, "unit": "Stücke" },
+      { "name": "geräucherter Schinkenaufschnitt", "amount": 100, "unit": "g" },
+      { "name": "Gewürzgurken", "amount": 100, "unit": "g" }
+    ],
+    "nutrition": {
+      "calories": 611,
+      "protein": 38,
+      "carbs": 11,
+      "fat": 42
+    },
+    "steps": [
+      "Brötchen toasten, mit Butter bestreichen und mit Schinken belegen.",
+      "Spiegeleier braten, auf die Brote setzen und mit Gurken servieren."
+    ]
+  },
+  {
+    "name": "Kohlrabi-Tortilla",
+    "ingredients": [
+      { "name": "Kohlrabi", "amount": 450, "unit": "g" },
+      { "name": "Lauch", "amount": 250, "unit": "g" },
+      { "name": "Eier", "amount": 4, "unit": "Stücke" },
+      { "name": "Manchego", "amount": 75, "unit": "g" }
+    ],
+    "nutrition": {
+      "calories": 430,
+      "protein": 27,
+      "carbs": 9,
+      "fat": 30
+    },
+    "steps": [
+      "Kohlrabistifte in Öl anbraten, Lauch dazugeben.",
+      "Mit verquirlten Eiern und Käse übergießen und stocken lassen."
+    ]
+  },
+  {
+    "name": "Marinierter Tofu mit Steckrübenstampf",
+    "ingredients": [
+      { "name": "Steckrübe", "amount": 600, "unit": "g" },
+      { "name": "Tofu", "amount": 250, "unit": "g" },
+      { "name": "Sojasauce", "amount": 3, "unit": "EL" },
+      { "name": "Sesamöl", "amount": 4, "unit": "TL" }
+    ],
+    "nutrition": {
+      "calories": 471,
+      "protein": 24,
+      "carbs": 20,
+      "fat": 29
+    },
+    "steps": [
+      "Steckrübe weich dünsten und stampfen.",
+      "Tofu marinieren und anbraten. Mit Römersalatstreifen unter den Stampf heben."
+    ]
+  },
+  {
+    "name": "Laucheintopf mit Buletten",
+    "ingredients": [
+      { "name": "Kartoffeln", "amount": 200, "unit": "g" },
+      { "name": "Lauch", "amount": 2, "unit": "Stücke" },
+      { "name": "Hühnerbrühe", "amount": 1000, "unit": "ml" },
+      { "name": "Schlagsahne", "amount": 200, "unit": "ml" },
+      { "name": "Rinderhack", "amount": 500, "unit": "g" },
+      { "name": "Meerrettich", "amount": 50, "unit": "g" }
+    ],
+    "nutrition": {
+      "calories": 594,
+      "protein": 35,
+      "carbs": 14,
+      "fat": 42
+    },
+    "steps": [
+      "Gemüse in Brühe und Sahne garen und pürieren.",
+      "Buletten aus Hack formen und braten. Mit dem Eintopf und Meerrettich servieren."
+    ]
+  }
+];
 
 // Globale Zustände
 let ingredients = [];
-let importedRecipe = null; // Quelle und Portionen eines per Link importierten Rezepts
+let recipeSteps = [];
 let allRecipes = [];
 let currentPlan = {};
 let searchQuery = "";
 let currentShoppingList = [];
-
+const checkedItems = new Set(); // Abgehakte Zutaten werden nicht an Bring! gesendet
+let editingRecipeId = null;
+let importedRecipe = null; // Quelle und Portionen eines per Link importierten Rezepts
+let userLists = [];
 const days = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
 
-// Automatisch anonym anmelden beim Laden der App
 onAuthStateChanged(auth, async (user) => {
   if (!user) {
     try {
       await signInAnonymously(auth);
     } catch (e) { console.error("Fehler bei Auto-Anmeldung:", e); }
   } else {
-    loadSettings(); // Einstellungen laden, sobald eingeloggt
+    loadSettings();
   }
 });
+
+// Einmaliger Auto-Import beim Start der App
+async function runBulkImport() {
+  for (const r of bulkRecipes) {
+    try {
+      await addDoc(collection(db, "recipes"), {
+        name: r.name,
+        ingredients: r.ingredients,
+        nutrition: r.nutrition,
+        steps: r.steps || [],
+        authorId: auth.currentUser.uid,
+        createdAt: new Date(),
+        updatedAt: new Date()
+      });
+      console.log("Importiert:", r.name);
+    } catch (e) {
+      console.error("Fehler bei:", r.name, e);
+    }
+  }
+  console.log("Bulk-Import abgeschlossen!");
+}
 
 // Multi-Screen Navigation
 const dropdownMenu = document.getElementById("dropdown-menu");
@@ -49,7 +961,8 @@ const views = {
   recipes: document.getElementById("view-recipes"),
   plan: document.getElementById("view-weekly-plan"),
   shopping: document.getElementById("view-shopping-list"),
-  settings: document.getElementById("view-settings")
+  settings: document.getElementById("view-settings"),
+  detail: document.getElementById("view-recipe-detail")
 };
 
 document.getElementById("menu-btn").onclick = () => dropdownMenu.classList.toggle("hidden");
@@ -63,11 +976,12 @@ function switchView(activeKey) {
   if (activeKey === "shopping") generateShoppingList();
 }
 
-document.getElementById("nav-create").onclick = () => switchView("create");
+document.getElementById("nav-create").onclick = () => { resetForm(); switchView("create"); };
 document.getElementById("nav-recipes").onclick = () => switchView("recipes");
 document.getElementById("nav-plan").onclick = () => switchView("plan");
 document.getElementById("nav-shopping").onclick = () => switchView("shopping");
 document.getElementById("nav-settings").onclick = () => switchView("settings");
+document.getElementById("back-to-plan").onclick = () => switchView("plan");
 
 function showToast(message) {
   const toast = document.getElementById("toast");
@@ -85,6 +999,7 @@ document.getElementById("search").addEventListener("input", (e) => {
   renderRecipesList();
 });
 
+// ZUTATEN VERWALTEN
 const roundAmount = (amount) => Math.round(amount * 100) / 100;
 
 function renderIngredients() {
@@ -97,58 +1012,236 @@ function renderIngredients() {
     text.textContent = `${ing.amount > 0 ? roundAmount(ing.amount) : ""} ${ing.unit} ${ing.name}`;
     li.appendChild(text);
     const btn = document.createElement("button");
-    btn.textContent = "−"; btn.className = "text-red-500 font-bold px-1";
+    btn.textContent = "−"; 
+    btn.className = "text-red-500 font-bold px-1 hover:text-red-700";
     btn.onclick = () => { ingredients.splice(index, 1); renderIngredients(); };
     li.appendChild(btn);
     listUI.appendChild(li);
   });
 }
 
+document.getElementById("add-ing").addEventListener("click", () => {
+  const name = document.getElementById("ing-name").value.trim();
+  const amount = parseFloat(document.getElementById("amount").value) || 0;
+  const unit = document.getElementById("unit").value;
+  if (name) {
+    ingredients.push({ name, amount, unit });
+    renderIngredients();
+    document.getElementById("ing-name").value = "";
+    document.getElementById("amount").value = "";
+    document.getElementById("ing-name").focus();
+  }
+});
+
+// ARBEITSSCHRITTE VERWALTEN
+function renderSteps() {
+  const stepsUI = document.getElementById("steps-list");
+  stepsUI.innerHTML = "";
+  recipeSteps.forEach((step, index) => {
+    const li = document.createElement("li");
+    li.className = "flex justify-between items-center bg-white border border-amber-100 p-2 rounded-lg text-xs text-gray-700 shadow-sm gap-2";
+    const text = document.createElement("span");
+    text.className = "flex-1";
+    text.textContent = step;
+    li.appendChild(text);
+    const btn = document.createElement("button");
+    btn.textContent = "−";
+    btn.className = "text-red-500 font-bold px-1 hover:text-red-700";
+    btn.onclick = () => { recipeSteps.splice(index, 1); renderSteps(); };
+    li.appendChild(btn);
+    stepsUI.appendChild(li);
+  });
+}
+
+document.getElementById("add-step").addEventListener("click", () => {
+  const stepText = document.getElementById("step-text").value.trim();
+  if (stepText) {
+    recipeSteps.push(stepText);
+    renderSteps();
+    document.getElementById("step-text").value = "";
+    document.getElementById("step-text").focus();
+  }
+});
+
+function resetForm() {
+  editingRecipeId = null;
+  document.getElementById("form-title").textContent = "Neues Rezept anlegen";
+  document.getElementById("save").textContent = "In Cloud speichern";
+  document.getElementById("title").value = "";
+  document.getElementById("calories").value = "";
+  document.getElementById("protein").value = "";
+  document.getElementById("carbs").value = "";
+  document.getElementById("fat").value = "";
+  ingredients = [];
+  recipeSteps = [];
+  renderIngredients();
+  renderSteps();
+  setImportedRecipe(null);
+  document.getElementById("import-box").classList.remove("hidden");
+}
+
+// REZEPT PER LINK IMPORTIEREN
+function setImportedRecipe(recipe) {
+  importedRecipe = recipe;
+  const servings = recipe?.servings;
+  document.getElementById("import-servings").value = servings || "";
+  document.getElementById("import-servings-row").classList.toggle("hidden", !servings);
+}
+
+document.getElementById("import-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const input = document.getElementById("import-url");
+  const btn = document.getElementById("btn-import");
+  // Beim Teilen am Handy steht oft noch Text vor dem Link
+  const text = input.value.trim();
+  const url = text.match(/https?:\/\/\S+/i)?.[0] || (/^[^\s/]+\.[^\s]+$/.test(text) ? `https://${text}` : "");
+  if (!url) return alert("Bitte füge einen Link zu einem Rezept ein!");
+  const hasInput = document.getElementById("title").value || ingredients.length > 0 || recipeSteps.length > 0;
+  if (hasInput && !confirm("Der Import ersetzt deine bisherigen Eingaben. Fortfahren?")) return;
+  try {
+    btn.disabled = true;
+    btn.textContent = "Lade...";
+    const { data } = await httpsCallable(functions, "importRecipe")({ url });
+    if (editingRecipeId) return; // Inzwischen wurde ein anderes Rezept zum Bearbeiten geöffnet
+    document.getElementById("title").value = data.name;
+    ["calories", "protein", "carbs", "fat"].forEach(field => {
+      document.getElementById(field).value = data.nutrition[field] || "";
+    });
+    ingredients = data.ingredients;
+    recipeSteps = data.steps;
+    renderIngredients();
+    renderSteps();
+    setImportedRecipe({ sourceUrl: data.sourceUrl, servings: data.servings });
+    input.value = "";
+    showToast("Rezept geladen. Bitte prüfen und speichern!");
+  } catch (err) {
+    console.error(err);
+    alert(`Import nicht möglich: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Laden";
+  }
+};
+
+document.getElementById("import-servings").onchange = (e) => {
+  const servings = parseFloat(e.target.value);
+  if (!(servings > 0)) {
+    e.target.value = importedRecipe.servings;
+    return;
+  }
+  ingredients.forEach(ing => { ing.amount *= servings / importedRecipe.servings; });
+  importedRecipe.servings = servings;
+  renderIngredients();
+};
+
+// REZEPT-LISTE RENDERN
 function renderRecipesList() {
   const displayDiv = document.getElementById("recipes-display");
   displayDiv.innerHTML = "";
   const filtered = allRecipes.filter(r => (r.name || r.title || "Unbenanntes Rezept").toLowerCase().includes(searchQuery));
+  
   if (filtered.length === 0) {
     displayDiv.innerHTML = `<p class="text-gray-400 text-sm italic">Keine Rezepte gefunden.</p>`;
     return;
   }
+
   filtered.forEach((recipe) => {
     const card = document.createElement("div");
     card.className = "bg-gray-50 p-4 rounded-xl border border-gray-100 shadow-sm";
     const title = document.createElement("h4");
-    title.className = "font-bold text-gray-800 text-sm";
+    title.className = "font-bold text-gray-800 text-sm mb-2";
     title.textContent = recipe.name || recipe.title || "Unbenanntes Rezept";
     card.appendChild(title);
     if (recipe.servings) {
       const servings = document.createElement("p");
-      servings.className = "text-[11px] text-gray-500";
-      servings.textContent = `für ${recipe.servings} ${recipe.servings === 1 ? "Portion" : "Portionen"}`;
+      servings.className = "text-[11px] text-gray-500 mb-1";
+      servings.textContent = `Zutaten für ${recipe.servings} ${recipe.servings === 1 ? "Portion" : "Portionen"}`;
       card.appendChild(servings);
     }
+    
+    // Zutaten-Anzeige
     const ingList = document.createElement("ul");
-    ingList.className = "text-[11px] text-gray-600 list-disc list-inside mt-1.5 space-y-0.5";
+    ingList.className = "text-[11px] text-gray-600 list-disc list-inside space-y-0.5 mb-2";
     recipe.ingredients?.forEach(ing => {
       const li = document.createElement("li");
       li.textContent = `${ing.amount > 0 ? ing.amount : ""} ${ing.unit} ${ing.name}`;
       ingList.appendChild(li);
     });
     card.appendChild(ingList);
+
+    // Arbeitsschritte-Vorschau oder Button
+    if (recipe.steps && recipe.steps.length > 0) {
+      const stepToggle = document.createElement("button");
+      stepToggle.className = "text-xs text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg font-semibold block mb-3 hover:bg-amber-100";
+      stepToggle.textContent = `📜 ${recipe.steps.length} Arbeitsschritte anzeigen`;
+      stepToggle.onclick = () => showRecipeDetails(recipe);
+      card.appendChild(stepToggle);
+    }
+
     if (recipe.sourceUrl?.startsWith("https://")) {
       const link = document.createElement("a");
       link.href = recipe.sourceUrl;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
-      link.className = "inline-block mt-2 text-[11px] text-indigo-600 underline";
+      link.className = "inline-block mb-3 text-[11px] text-indigo-600 underline";
       link.textContent = "Zum Originalrezept";
       card.appendChild(link);
     }
+
+    const btnContainer = document.createElement("div");
+    btnContainer.className = "pt-2 border-t flex gap-2";
+
+    const editBtn = document.createElement("button");
+    editBtn.className = "text-xs bg-gray-200 hover:bg-gray-300 text-gray-700 px-2.5 py-1 rounded font-medium";
+    editBtn.textContent = "✏ Bearbeiten";
+    editBtn.onclick = () => editRecipe(recipe);
+
+    const delBtn = document.createElement("button");
+    delBtn.className = "text-xs bg-red-100 hover:bg-red-200 text-red-600 px-2.5 py-1 rounded font-medium";
+    delBtn.textContent = "🗑 Löschen";
+    delBtn.onclick = () => deleteRecipe(recipe.id);
+
+    btnContainer.appendChild(editBtn);
+    btnContainer.appendChild(delBtn);
+    card.appendChild(btnContainer);
+
     displayDiv.appendChild(card);
   });
 }
 
-// WOCHENPLAN GENERIEREN (Mit sauber gestapeltem Layout)
-const grid = document.getElementById("weeks-grid");
+function showRecipeDetails(recipe) {
+  document.getElementById("detail-title").textContent = recipe.name || recipe.title;
+  const n = recipe.nutrition || {};
+  document.getElementById("detail-nutrition").textContent = `${n.calories ? n.calories + ' kcal | ' : ''}${n.protein ? 'E: ' + n.protein + 'g | ' : ''}${n.carbs ? 'KH: ' + n.carbs + 'g | ' : ''}${n.fat ? 'F: ' + n.fat + 'g' : ''}`;
+  
+  const ingUI = document.getElementById("detail-ingredients");
+  ingUI.innerHTML = "";
+  recipe.ingredients?.forEach(ing => {
+    const li = document.createElement("li");
+    const amount = document.createElement("b");
+    amount.textContent = `${ing.amount > 0 ? ing.amount : ""} ${ing.unit}`;
+    li.append(amount, ` ${ing.name}`);
+    ingUI.appendChild(li);
+  });
 
+  const stepsUI = document.getElementById("detail-steps");
+  stepsUI.innerHTML = "";
+  if (recipe.steps && recipe.steps.length > 0) {
+    recipe.steps.forEach(step => {
+      const li = document.createElement("li");
+      li.className = "pl-1";
+      li.textContent = step;
+      stepsUI.appendChild(li);
+    });
+  } else {
+    stepsUI.innerHTML = "<p class='italic text-gray-400'>Keine Arbeitsschritte hinterlegt.</p>";
+  }
+
+  switchView("detail");
+}
+
+// WOCHENPLAN RENDERN
+const grid = document.getElementById("weeks-grid");
 days.forEach(day => {
   const dayId = day.toLowerCase();
   const div = document.createElement("div");
@@ -160,8 +1253,8 @@ days.forEach(day => {
     <div class="space-y-1">
       <select id="select-${dayId}" class="w-full p-1 border rounded text-[10px] bg-white focus:outline-none"></select>
       <div class="flex gap-1">
-        <input type="number" id="mult-${dayId}" value="1" min="1" class="flex-1 p-1 border rounded text-[10px] text-center">
-        <button id="add-to-${dayId}" class="bg-indigo-600 text-white px-2.5 py-1 rounded text-xs font-bold">+</button>
+        <input type="number" id="mult-${dayId}" value="1" min="1" class="flex-1 min-w-0 p-1 border rounded text-[10px] text-center bg-white">
+        <button id="add-to-${dayId}" class="bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1 rounded text-xs font-bold">+</button>
       </div>
     </div>
   `;
@@ -184,46 +1277,66 @@ async function savePlan() {
   } catch (err) { console.error(err); }
 }
 
-function renderWeeklyPlanUI() {
-  let weeklyNut = { calories: 0, protein: 0, carbs: 0, fat: 0 };
+function countPlanItems() {
+  return Object.values(currentPlan).reduce((sum, items) => sum + (Array.isArray(items) ? items.length : 0), 0);
+}
 
+// WOCHENPLAN ZURÜCKSETZEN (Der Plan ist für alle Nutzer derselbe, Rezepte bleiben erhalten)
+document.getElementById("btn-reset-plan").onclick = async () => {
+  const count = countPlanItems();
+  if (count === 0) return;
+  const entries = count === 1 ? "1 Eintrag wird" : `${count} Einträge werden`;
+  if (!confirm(`Wochenplan wirklich leeren?\n\n${entries} für alle Nutzer entfernt. Deine Rezepte bleiben erhalten.`)) return;
+  try {
+    await setDoc(doc(db, "weeklyPlan", "current"), {});
+    showToast("Wochenplan geleert!");
+  } catch (err) {
+    console.error(err);
+    alert("Der Wochenplan konnte nicht geleert werden!");
+  }
+};
+
+function renderWeeklyPlanUI() {
+  document.getElementById("btn-reset-plan").disabled = countPlanItems() === 0;
+  let weeklyNut = { calories: 0, protein: 0, carbs: 0, fat: 0 };
   days.forEach(day => {
     const dayId = day.toLowerCase();
     const listUI = document.getElementById(`plan-list-${dayId}`);
     const nutUI = document.getElementById(`daily-nut-${dayId}`);
     if (!listUI || !nutUI) return;
     listUI.innerHTML = "";
-    
     let dailyNut = { calories: 0, protein: 0, carbs: 0, fat: 0 };
     const planItems = Array.isArray(currentPlan[dayId]) ? currentPlan[dayId] : [];
-
+    
     planItems.forEach((item, idx) => {
       const recipe = allRecipes.find(r => r.id === item.rId);
       if (!recipe) return;
-      
       const rName = recipe.name || recipe.title || "Rezept";
       const li = document.createElement("div");
       li.className = "flex justify-between items-center text-[10px] bg-white border p-1 rounded shadow-sm gap-1";
-      
       const n = recipe.nutrition || {};
       const cal = n.calories ? Math.round(n.calories * item.mult) : 0;
       const pro = n.protein ? (n.protein * item.mult).toFixed(1) : 0;
       const cb = n.carbs ? (n.carbs * item.mult).toFixed(1) : 0;
       const ft = n.fat ? (n.fat * item.mult).toFixed(1) : 0;
-
+      
       dailyNut.calories += cal;
       dailyNut.protein += parseFloat(pro);
       dailyNut.carbs += parseFloat(cb);
       dailyNut.fat += parseFloat(ft);
-
-      li.innerHTML = `
-        <div class="flex-1">
-          <div class="font-semibold text-gray-700"></div>
-          <div class="text-[8px] text-gray-400">${cal} kcal | ${pro}g Ew</div>
-        </div>`;
-      li.querySelector(".font-semibold").textContent = `${item.mult}x ${rName}`;
+      
+      const infoDiv = document.createElement("div");
+      infoDiv.className = "flex-1 cursor-pointer";
+      infoDiv.innerHTML = `
+        <div class="font-semibold text-gray-700 hover:text-indigo-600"></div>
+        <div class="text-[8px] text-gray-400">${cal} kcal</div>`;
+      infoDiv.firstElementChild.textContent = `${item.mult}x ${rName}`;
+      infoDiv.onclick = () => showRecipeDetails(recipe);
+      li.appendChild(infoDiv);
+      
       const btn = document.createElement("button");
-      btn.textContent = "−"; btn.className = "text-red-500 font-bold px-1";
+      btn.textContent = "−"; 
+      btn.className = "text-red-500 font-bold px-1 hover:text-red-700";
       btn.onclick = async () => {
         currentPlan[dayId].splice(idx, 1);
         await savePlan();
@@ -231,11 +1344,11 @@ function renderWeeklyPlanUI() {
       li.appendChild(btn);
       listUI.appendChild(li);
     });
-
+    
     nutUI.innerHTML = `
       <b>Tag:</b> ${dailyNut.calories} kcal<br>
       ${dailyNut.protein.toFixed(1)}g Ew | ${dailyNut.carbs.toFixed(1)}g Kh | ${dailyNut.fat.toFixed(1)}g F`;
-
+    
     weeklyNut.calories += dailyNut.calories;
     weeklyNut.protein += dailyNut.protein;
     weeklyNut.carbs += dailyNut.carbs;
@@ -258,7 +1371,6 @@ onSnapshot(q, (snapshot) => {
   allRecipes = [];
   snapshot.forEach(doc => allRecipes.push({ id: doc.id, ...doc.data() }));
   renderRecipesList();
-  
   days.forEach(day => {
     const select = document.getElementById(`select-${day.toLowerCase()}`);
     if (!select) return;
@@ -275,7 +1387,36 @@ onSnapshot(doc(db, "weeklyPlan", "current"), (docSnap) => {
   renderWeeklyPlanUI();
 });
 
-// EINKAUFSLISTE GENERIEREN
+async function deleteRecipe(id) {
+  if (confirm("Rezept wirklich löschen?")) {
+    try {
+      await deleteDoc(doc(db, "recipes", id));
+      showToast("Rezept gelöscht!");
+    } catch (err) { console.error(err); }
+  }
+}
+
+function editRecipe(recipe) {
+  editingRecipeId = recipe.id;
+  setImportedRecipe(null);
+  document.getElementById("import-box").classList.add("hidden");
+  document.getElementById("form-title").textContent = "Rezept bearbeiten";
+  document.getElementById("title").value = recipe.name || recipe.title || "";
+  document.getElementById("calories").value = recipe.nutrition?.calories || "";
+  document.getElementById("protein").value = recipe.nutrition?.protein || "";
+  document.getElementById("carbs").value = recipe.nutrition?.carbs || "";
+  document.getElementById("fat").value = recipe.nutrition?.fat || "";
+  
+  ingredients = [...(recipe.ingredients || [])];
+  recipeSteps = [...(recipe.steps || [])];
+  renderIngredients();
+  renderSteps();
+  
+  document.getElementById("save").textContent = "Rezept aktualisieren";
+  switchView("create");
+}
+
+// EINKAUFSLISTE
 async function generateShoppingList() {
   const display = document.getElementById("shopping-display");
   if (!display) return;
@@ -283,11 +1424,14 @@ async function generateShoppingList() {
   try {
     const docSnap = await getDoc(doc(db, "weeklyPlan", "current"));
     if (!docSnap.exists()) {
+      currentShoppingList = [];
       display.innerHTML = "<p class='text-gray-400 text-sm italic'>Wochenplan leer.</p>";
+      document.getElementById("btn-bring").classList.add("hidden");
       return;
     }
     const plan = docSnap.data();
     const accumulated = {};
+    
     days.forEach(day => {
       const dayId = day.toLowerCase();
       const items = Array.isArray(plan[dayId]) ? plan[dayId] : [];
@@ -299,24 +1443,39 @@ async function generateShoppingList() {
           if (accumulated[key]) {
             accumulated[key].amount += amount;
           } else {
-            accumulated[key] = { name: ing.name, amount, unit: ing.unit };
+            accumulated[key] = { key, name: ing.name, amount, unit: ing.unit };
           }
         });
       });
     });
+
     currentShoppingList = Object.values(accumulated);
     if (currentShoppingList.length === 0) {
       display.innerHTML = "<p class='text-gray-400 text-sm italic'>Keine Zutaten im Wochenplan.</p>";
       document.getElementById("btn-bring").classList.add("hidden");
       return;
     }
+
     display.innerHTML = "";
     currentShoppingList.forEach(item => {
-      display.innerHTML += `
-        <div class="flex items-center gap-2 p-2 hover:bg-gray-50 rounded-lg text-sm text-gray-700 border-b">
-          <input type="checkbox" class="w-4 h-4 text-emerald-600 border-gray-300 rounded">
-          <span><b>${item.amount > 0 ? Number(item.amount.toFixed(1)) : ""} ${item.unit}</b> ${item.name}</span>
-        </div>`;
+      const row = document.createElement("label");
+      row.className = "flex items-center gap-2 p-2 hover:bg-gray-50 rounded-lg text-sm text-gray-700 border-b cursor-pointer";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.className = "w-4 h-4 text-emerald-600 border-gray-300 rounded";
+      checkbox.checked = checkedItems.has(item.key);
+      const text = document.createElement("span");
+      const amount = document.createElement("b");
+      amount.textContent = item.amount > 0 ? `${Number(item.amount.toFixed(1))} ${item.unit}` : "";
+      text.append(amount, ` ${item.name}`);
+      text.classList.toggle("line-through", checkbox.checked);
+      checkbox.onchange = () => {
+        if (checkbox.checked) checkedItems.add(item.key);
+        else checkedItems.delete(item.key);
+        text.classList.toggle("line-through", checkbox.checked);
+      };
+      row.append(checkbox, text);
+      display.appendChild(row);
     });
     document.getElementById("btn-bring").classList.remove("hidden");
   } catch (err) { console.error(err); }
@@ -324,16 +1483,20 @@ async function generateShoppingList() {
 
 document.getElementById("btn-generate").onclick = generateShoppingList;
 
-// BRING! INTEGRATION
 document.getElementById("btn-bring").onclick = async () => {
   const btn = document.getElementById("btn-bring");
   try {
     if (currentShoppingList.length === 0) return alert("Einkaufsliste ist leer!");
+    const toSend = currentShoppingList
+      .filter(item => !checkedItems.has(item.key))
+      .map(({ name, amount, unit }) => ({ name, amount, unit }));
+    if (toSend.length === 0) return alert("Alle Zutaten sind abgehakt, es gibt nichts zu senden.");
     btn.disabled = true;
     btn.textContent = "Übertrage...";
     const sendToBringFn = httpsCallable(functions, "sendToBring");
-    const result = await sendToBringFn({ ingredients: currentShoppingList });
-    showToast(result.data.message || "Erfolgreich übertragen!");
+    const result = await sendToBringFn({ ingredients: toSend });
+    if (result.data.failed?.length > 0) alert(result.data.message);
+    else showToast(result.data.message || "Erfolgreich übertragen!");
   } catch (err) {
     console.error(err);
     alert(`Fehler beim Senden: ${err.message}`);
@@ -351,10 +1514,40 @@ document.getElementById("btn-save-settings").onclick = async () => {
     await setDoc(doc(db, "users", auth.currentUser.uid), {
       bringEmail: document.getElementById("settings-email").value.trim(),
       bringPassword: document.getElementById("settings-password").value,
-      bringListId: document.getElementById("settings-listid").value.trim()
+      bringLists: userLists
     }, { merge: true });
     showToast("Einstellungen gespeichert!");
-  } catch (err) { console.error(err); alert("Fehler beim Speichern!"); } finally { btn.disabled = false; }
+  } catch (err) { console.error(err); } finally { btn.disabled = false; }
+};
+
+function renderSettingsLists() {
+  const container = document.getElementById("settings-lists-container");
+  if (!container) return;
+  container.innerHTML = "";
+  userLists.forEach((list, idx) => {
+    const div = document.createElement("div");
+    div.className = "flex gap-2 mb-2 items-center";
+    div.innerHTML = `
+      <input type="text" value="${list.name || ''}" placeholder="Name (z.B. REWE)" class="flex-1 px-2 py-1 border rounded text-xs">
+      <input type="text" value="${list.uuid || ''}" placeholder="UUID" class="flex-1 px-2 py-1 border rounded text-xs">
+    `;
+    const inputs = div.querySelectorAll("input");
+    inputs[0].oninput = (e) => { userLists[idx].name = e.target.value.trim(); };
+    inputs[1].oninput = (e) => { userLists[idx].uuid = e.target.value.trim(); };
+    
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.textContent = "−";
+    delBtn.className = "text-red-500 font-bold px-2 text-lg hover:text-red-700";
+    delBtn.onclick = () => { userLists.splice(idx, 1); renderSettingsLists(); };
+    div.appendChild(delBtn);
+    container.appendChild(div);
+  });
+}
+
+document.getElementById("btn-add-list").onclick = () => {
+  userLists.push({ name: "", uuid: "" });
+  renderSettingsLists();
 };
 
 async function loadSettings() {
@@ -364,108 +1557,53 @@ async function loadSettings() {
       const data = docSnap.data();
       document.getElementById("settings-email").value = data.bringEmail || "";
       document.getElementById("settings-password").value = data.bringPassword || "";
-      document.getElementById("settings-listid").value = data.bringListId || "";
+      userLists = data.bringLists || [];
+      renderSettingsLists();
     }
   } catch (err) { console.error(err); }
 }
 
-// REZEPT PER LINK IMPORTIEREN
-const nutritionFields = ["calories", "protein", "carbs", "fat"];
-
-function setImportedRecipe(recipe) {
-  importedRecipe = recipe;
-  const servings = recipe?.servings;
-  document.getElementById("import-servings").value = servings || "";
-  document.getElementById("import-servings-row").classList.toggle("hidden", !servings);
-}
-
-document.getElementById("import-form").onsubmit = async (e) => {
-  e.preventDefault();
-  const input = document.getElementById("import-url");
-  const btn = document.getElementById("btn-import");
-  // Beim Teilen am Handy steht oft noch Text vor dem Link
-  const text = input.value.trim();
-  const url = text.match(/https?:\/\/\S+/i)?.[0] || (/^[^\s/]+\.[^\s]+$/.test(text) ? `https://${text}` : "");
-  if (!url) return alert("Bitte füge einen Link zu einem Rezept ein!");
-  const title = document.getElementById("title");
-  if ((title.value || ingredients.length > 0) && !confirm("Der Import ersetzt deine bisherigen Eingaben. Fortfahren?")) return;
-  try {
-    btn.disabled = true;
-    btn.textContent = "Lade...";
-    const { data } = await httpsCallable(functions, "importRecipe")({ url });
-    title.value = data.name;
-    ingredients = data.ingredients;
-    // Die Seiten nennen Nährwerte pro Portion, die Zutaten gelten für alle Portionen
-    nutritionFields.forEach(field => {
-      const value = data.nutrition[field];
-      document.getElementById(field).value = value ? roundAmount(value * (data.servings || 1)) : "";
-    });
-    setImportedRecipe({ sourceUrl: data.sourceUrl, servings: data.servings });
-    renderIngredients();
-    input.value = "";
-    showToast("Rezept geladen. Bitte prüfen und speichern!");
-  } catch (err) {
-    console.error(err);
-    alert(`Import nicht möglich: ${err.message}`);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = "Laden";
-  }
-};
-
-document.getElementById("import-servings").onchange = (e) => {
-  const servings = parseFloat(e.target.value);
-  if (!(servings > 0)) {
-    e.target.value = importedRecipe.servings;
-    return;
-  }
-  const factor = servings / importedRecipe.servings;
-  ingredients.forEach(ing => { ing.amount *= factor; });
-  nutritionFields.forEach(field => {
-    const input = document.getElementById(field);
-    if (input.value) input.value = roundAmount(parseFloat(input.value) * factor);
-  });
-  importedRecipe.servings = servings;
-  renderIngredients();
-};
-
-document.getElementById("add-ing").addEventListener("click", () => {
-  const name = document.getElementById("ing-name").value;
-  const amount = parseFloat(document.getElementById("amount").value) || 0;
-  const unit = document.getElementById("unit").value;
-  if (name) {
-    ingredients.push({ name, amount, unit });
-    renderIngredients();
-    document.getElementById("ing-name").value = "";
-    document.getElementById("amount").value = "";
-  }
-});
-
+// REZEPT SPEICHERN / AKTUALISIEREN
 document.getElementById("save").addEventListener("click", async () => {
-  const title = document.getElementById("title").value;
+  const title = document.getElementById("title").value.trim();
   if (!title || ingredients.length === 0) return alert("Bitte gib einen Titel und mindestens eine Zutat an!");
+  
   const calories = parseFloat(document.getElementById("calories").value) || null;
   const protein = parseFloat(document.getElementById("protein").value) || null;
   const carbs = parseFloat(document.getElementById("carbs").value) || null;
   const fat = parseFloat(document.getElementById("fat").value) || null;
+  
+  const data = {
+    name: title,
+    ingredients: ingredients.map(ing => ({ ...ing, amount: roundAmount(ing.amount) })),
+    steps: recipeSteps,
+    nutrition: { calories, protein, carbs, fat },
+    ...(importedRecipe && { sourceUrl: importedRecipe.sourceUrl, servings: importedRecipe.servings }),
+    updatedAt: new Date()
+  };
 
   try {
-    await addDoc(collection(db, "recipes"), {
-      name: title,
-      authorId: auth.currentUser.uid,
-      ingredients: ingredients.map(ing => ({ ...ing, amount: roundAmount(ing.amount) })),
-      nutrition: { calories, protein, carbs, fat },
-      ...(importedRecipe && { sourceUrl: importedRecipe.sourceUrl, servings: importedRecipe.servings }),
-      createdAt: new Date()
-    });
-    showToast(`Rezept "${title}" erfolgreich gespeichert!`);
-    document.getElementById("title").value = "";
-    document.getElementById("calories").value = "";
-    document.getElementById("protein").value = "";
-    document.getElementById("carbs").value = "";
-    document.getElementById("fat").value = "";
-    ingredients = [];
-    setImportedRecipe(null);
-    renderIngredients();
-  } catch (error) { console.error(error); }
+    if (editingRecipeId) {
+      await updateDoc(doc(db, "recipes", editingRecipeId), {
+        ...data,
+        authorId: auth.currentUser.uid
+      });
+      showToast("Rezept aktualisiert!");
+    } else {
+      await addDoc(collection(db, "recipes"), { 
+        ...data, 
+        authorId: auth.currentUser.uid, 
+        createdAt: new Date() 
+      });
+      showToast(`Rezept "${title}" gespeichert!`);
+    }
+
+    resetForm();
+    switchView("recipes");
+  } catch (error) {
+    console.error(error);
+    alert("Fehler beim Speichern: " + error.message);
+  }
 });
+
+window.runBulkImport = runBulkImport;
