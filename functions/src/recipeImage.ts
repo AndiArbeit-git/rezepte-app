@@ -70,9 +70,11 @@ export const deleteRecipeImage = onCall({maxInstances: 5}, async (request) => {
   }
 
   // Nur unbenutzte Bilder löschen, nie das Bild eines vorhandenen Rezepts.
-  const used = await getFirestore().collection("recipes")
-    .where("image.path", "==", path).limit(1).get();
-  if (!used.empty) return {deleted: false};
+  const recipes = getFirestore().collection("recipes");
+  const used = await Promise.all(["image.path", "pageImage.path"].map(
+    (field) => recipes.where(field, "==", path).limit(1).get()
+  ));
+  if (used.some((result) => !result.empty)) return {deleted: false};
   await getStorage().bucket(BUCKET).file(path).delete({ignoreNotFound: true});
   return {deleted: true};
 });

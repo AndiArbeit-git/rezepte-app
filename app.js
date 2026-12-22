@@ -1070,7 +1070,8 @@ document.getElementById("add-step").addEventListener("click", () => {
 // BILD VERWALTEN
 const MAX_IMAGE_EDGE = 1200; // Längste Seite in Pixeln, Handyfotos sind viel größer
 
-const imageUrl = (recipe) => recipe.image?.url?.startsWith("https://") ? recipe.image.url : "";
+const safeUrl = (image) => image?.url?.startsWith("https://") ? image.url : "";
+const imageUrl = (recipe) => safeUrl(recipe.image);
 
 function renderImage() {
   const src = newImage || imageUrl({ image: savedImage });
@@ -1317,6 +1318,104 @@ document.getElementById("import-file").onchange = async (e) => {
   }
 };
 
+// BILDER ZU VORHANDENEN REZEPTEN IMPORTIEREN
+// Aufbau der Bilderdatei: 8 Zeichen Kennung, Länge des Verzeichnisses (4 Byte,
+// Little Endian), Verzeichnis als JSON, danach alle JPEGs hintereinander.
+// Verzeichnis: [{ name, image: [Start, Länge], pageImage: [Start, Länge] }]
+const IMAGE_FILE_MAGIC = "REZBILD1";
+const IMAGE_BATCH_SIZE = 10; // Rezepte, die gemeinsam hochgeladen und gespeichert werden
+
+async function readImageFile(file) {
+  const invalid = new Error("Das ist keine gültige Bilderdatei.");
+  if (await file.slice(0, 8).text() !== IMAGE_FILE_MAGIC) throw invalid;
+  const length = new DataView(await file.slice(8, 12).arrayBuffer()).getUint32(0, true);
+  const start = 12 + length;
+  let entries;
+  try { entries = JSON.parse(await file.slice(12, start).text()); } catch { throw invalid; }
+  const isComplete = entries.every(entry => ["image", "pageImage"].every(field =>
+    !entry[field] || start + entry[field][0] + entry[field][1] <= file.size));
+  if (!isComplete) throw new Error("Die Bilderdatei ist unvollständig. Bitte lade sie noch einmal herunter.");
+  return { entries, blob: ([offset, size]) => file.slice(start + offset, start + offset + size) };
+}
+
+const toBase64 = (blob) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result.split(",")[1]);
+  reader.onerror = () => reject(reader.error);
+  reader.readAsDataURL(blob);
+});
+
+document.getElementById("import-images").onchange = async (e) => {
+  const input = e.target;
+  const file = input.files[0];
+  if (!file) return;
+  const status = document.getElementById("import-images-status");
+  let saved = 0;
+  input.disabled = true;
+  try {
+    status.textContent = "Datei wird geprüft...";
+    const { entries, blob } = await readImageFile(file);
+    const existing = await getDocsFromServer(collection(db, "recipes"));
+    const byName = new Map(existing.docs.map(d => [nameKey(d.data().name || d.data().title), d]));
+
+    // Nur fehlende Bilder ergänzen. So bleiben eigene Bilder erhalten, und nach
+    // einem Abbruch macht ein zweiter Versuch dort weiter, wo der erste aufhörte.
+    const jobs = [];
+    let missing = 0;
+    entries.forEach(entry => {
+      const recipe = byName.get(nameKey(entry.name));
+      if (!recipe) { missing++; return; }
+      const fields = ["image", "pageImage"].filter(field => entry[field] && !recipe.data()[field]);
+      if (fields.length > 0) jobs.push({ entry, fields, ref: recipe.ref });
+    });
+    const missingText = missing ? ` Übersprungen: ${missing} ohne passendes Rezept.` : "";
+    if (jobs.length === 0) {
+      status.textContent = `Keine fehlenden Bilder gefunden.${missingText}`;
+      return;
+    }
+    if (!confirm(`Bilder zu ${jobs.length} Rezepten hochladen? Bitte lass die App so lange geöffnet.${missingText}`)) {
+      status.textContent = "Import abgebrochen.";
+      return;
+    }
+
+    const upload = httpsCallable(functions, "uploadRecipeImage");
+    for (let i = 0; i < jobs.length; i += IMAGE_BATCH_SIZE) {
+      status.textContent = `${saved} von ${jobs.length} Rezepten bebildert...`;
+      const part = jobs.slice(i, i + IMAGE_BATCH_SIZE);
+      const uploads = await Promise.allSettled(part.flatMap(({ entry, fields, ref }) => fields.map(async field => {
+        const { data } = await upload({ image: await toBase64(blob(entry[field])) });
+        return { ref, field, data };
+      })));
+      const done = uploads.filter(u => u.status === "fulfilled").map(u => u.value);
+      try {
+        const failed = uploads.find(u => u.status === "rejected");
+        if (failed) throw failed.reason;
+        const batch = writeBatch(db);
+        done.forEach(({ ref, field, data }) => batch.update(ref, {
+          [field]: data,
+          authorId: auth.currentUser.uid,
+          updatedAt: new Date()
+        }));
+        await batch.commit();
+      } catch (err) {
+        await Promise.all(done.map(({ data }) => deleteImageFile(data)));
+        throw err;
+      }
+      saved += part.length;
+    }
+    status.textContent = `${saved} Rezepte bebildert.${missingText}`;
+    showToast(`${saved} Rezepte bebildert!`);
+  } catch (err) {
+    console.error(err);
+    status.textContent = saved > 0
+      ? `Abgebrochen nach ${saved} Rezepten: ${err.message} Wähle die Datei noch einmal aus, um den Rest zu übernehmen.`
+      : `Import nicht möglich: ${err.message}`;
+  } finally {
+    input.disabled = false;
+    input.value = "";
+  }
+};
+
 // Aus "2023-06.pdf, Seite 10" wird "Heft 6/2023, Seite 10 im Scan". Die Seite
 // zählt im PDF, die im Heft gedruckte Seitenzahl weicht davon ab.
 function sourceText(recipe) {
@@ -1426,6 +1525,12 @@ function showRecipeDetails(recipe) {
   document.getElementById("detail-nutrition").textContent = `${n.calories ? n.calories + ' kcal | ' : ''}${n.protein ? 'E: ' + n.protein + 'g | ' : ''}${n.carbs ? 'KH: ' + n.carbs + 'g | ' : ''}${n.fat ? 'F: ' + n.fat + 'g' : ''}`;
   
   document.getElementById("detail-source").textContent = sourceText(recipe);
+  const pageUrl = safeUrl(recipe.pageImage);
+  const pageImg = document.getElementById("detail-page-image");
+  pageImg.removeAttribute("src");
+  if (pageUrl) pageImg.src = pageUrl;
+  document.getElementById("detail-page-link").href = pageUrl || "#";
+  document.getElementById("detail-page").classList.toggle("hidden", !pageUrl);
 
   const ingUI = document.getElementById("detail-ingredients");
   ingUI.innerHTML = "";
@@ -1605,7 +1710,7 @@ async function deleteRecipe(recipe) {
     try {
       await deleteDoc(doc(db, "recipes", recipe.id));
       showToast("Rezept gelöscht!");
-      await deleteImageFile(recipe.image);
+      await Promise.all([deleteImageFile(recipe.image), deleteImageFile(recipe.pageImage)]);
     } catch (err) { console.error(err); }
   }
 }
