@@ -15,6 +15,7 @@
 <div id="dropdown-menu" class="hidden absolute right-0 top-12 bg-white border shadow-xl rounded-xl p-2 w-48 space-y-1 z-50">
 <button id="nav-create" class="w-full text-left px-4 py-2 hover:bg-emerald-50 rounded-lg text-sm font-semibold">✍ Rezept erstellen</button>
 <button id="nav-recipes" class="w-full text-left px-4 py-2 hover:bg-emerald-50 rounded-lg text-sm font-semibold">📚 Alle Rezepte</button>
+<button id="nav-assistant" class="w-full text-left px-4 py-2 hover:bg-emerald-50 rounded-lg text-sm font-semibold">💬 Was koche ich?</button>
 <button id="nav-plan" class="w-full text-left px-4 py-2 hover:bg-emerald-50 rounded-lg text-sm font-semibold">📅 Wochenplan</button>
 <button id="nav-shopping" class="w-full text-left px-4 py-2 hover:bg-emerald-50 rounded-lg text-sm font-semibold">🛒 Einkaufsliste</button>
 <button id="nav-settings" class="w-full text-left px-4 py-2 hover:bg-emerald-50 rounded-lg text-sm font-semibold">⚙ Einstellungen</button>
@@ -190,6 +191,25 @@ Speichern und Listen abrufen
 </a>
 </div>
 <p id="detail-source" class="mt-4 text-xs text-gray-500"></p>
+</div>
+
+<!-- 7. BILDSCHIRM: REZEPT-ASSISTENT -->
+<div id="view-assistant" class="hidden bg-white rounded-2xl shadow-xl p-6 border max-w-md mx-auto">
+<h3 class="text-xl font-bold text-gray-800 mb-4 border-b pb-3 flex justify-between items-center">
+<span>💬 Was koche ich?</span>
+<button id="assistant-reset" class="hidden text-xs bg-gray-200 hover:bg-gray-300 text-gray-700 px-3 py-1.5 rounded-full font-bold">Neu beginnen</button>
+</h3>
+<div id="assistant-intro">
+<p class="text-sm text-gray-700 mb-3">Beschreib, worauf du Lust hast. Ich suche passende Rezepte aus deiner Sammlung.</p>
+<div id="assistant-ideas" class="flex flex-wrap gap-2 mb-4"></div>
+</div>
+<div id="assistant-chat" role="log" class="space-y-3 mb-4"></div>
+<form id="assistant-form" class="flex gap-2">
+<label for="assistant-input" class="sr-only">Dein Wunsch</label>
+<input type="text" id="assistant-input" maxlength="500" autocomplete="off" placeholder="z. B. leicht, mit Kürbis" class="min-w-0 flex-1 px-3 py-2 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-400">
+<button id="assistant-send" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 rounded-xl text-sm font-bold disabled:opacity-50">Fragen</button>
+</form>
+<p class="mt-3 text-[11px] text-gray-500">Deine Frage und passende Rezepte gehen an den KI-Dienst Groq. Die KI kann sich irren: Prüfe bei Allergien immer die Zutaten.</p>
 </div>
 
 </div>

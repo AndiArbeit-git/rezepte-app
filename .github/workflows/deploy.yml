@@ -38,6 +38,17 @@ jobs:
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
 
+      # Schlüssel des KI-Anbieters für den Rezept-Assistenten. Er landet nur in der
+      # Cloud-Funktion. Ohne das Secret meldet sich der Assistent als nicht eingerichtet.
+      - name: Schlüssel für den Rezept-Assistenten übergeben
+        env:
+          ASSISTANT_API_KEY: ${{ secrets.ASSISTANT_API_KEY }}
+        run: |
+          key="$(printf '%s' "$ASSISTANT_API_KEY" | tr -d '[:space:]')"
+          if [ -n "$key" ]; then
+            printf 'ASSISTANT_API_KEY=%s\n' "$key" > functions/.env
+          fi
+
       # "predeploy" in firebase.json: Lint und Build der Funktion, dann werden nur
       # die dort genannten Web-Dateien nach dist/ kopiert und veröffentlicht.
       # Neue Web-Dateien müssen dort ergänzt werden.
