@@ -962,8 +962,10 @@ const views = {
   plan: document.getElementById("view-weekly-plan"),
   shopping: document.getElementById("view-shopping-list"),
   settings: document.getElementById("view-settings"),
-  detail: document.getElementById("view-recipe-detail")
+  detail: document.getElementById("view-recipe-detail"),
+  assistant: document.getElementById("view-assistant")
 };
+let detailOrigin = "plan"; // Ansicht, zu der "Zurück" in den Rezept-Details führt
 
 document.getElementById("menu-btn").onclick = () => dropdownMenu.classList.toggle("hidden");
 
@@ -981,7 +983,8 @@ document.getElementById("nav-recipes").onclick = () => switchView("recipes");
 document.getElementById("nav-plan").onclick = () => switchView("plan");
 document.getElementById("nav-shopping").onclick = () => switchView("shopping");
 document.getElementById("nav-settings").onclick = () => switchView("settings");
-document.getElementById("back-to-plan").onclick = () => switchView("plan");
+document.getElementById("nav-assistant").onclick = () => switchView("assistant");
+document.getElementById("back-to-plan").onclick = () => switchView(detailOrigin);
 
 function showToast(message) {
   const toast = document.getElementById("toast");
@@ -1153,6 +1156,7 @@ function readFileRecipe(r) {
     steps: (Array.isArray(r.steps) ? r.steps : []).filter(step => typeof step === "string" && step.trim()),
     nutrition: { calories: numberOrNull(n.calories), protein: numberOrNull(n.protein), carbs: numberOrNull(n.carbs), fat: numberOrNull(n.fat) },
     ...(r.servings > 0 && { servings: r.servings }),
+    ...(typeof r.time === "string" && r.time && { time: r.time }),
     ...(typeof r.source === "string" && r.source && { source: r.source })
   };
 }
@@ -1173,13 +1177,20 @@ document.getElementById("import-file").onchange = async (e) => {
     // Vorhandene Namen überspringen, damit ein zweiter Import nichts verdoppelt
     const existing = await getDocsFromServer(collection(db, "recipes"));
     const names = new Set(existing.docs.map(d => nameKey(d.data().name || d.data().title)));
+    const withoutTime = new Map(existing.docs.filter(d => !d.data().time).map(d => [nameKey(d.data().name || d.data().title), d.ref]));
     const recipes = [];
+    const missingTimes = []; // Früher importierte Rezepte, denen nur die Zubereitungszeit fehlt
     let duplicates = 0;
     let invalid = 0;
     data.forEach(entry => {
       const recipe = readFileRecipe(entry);
       if (!recipe) { invalid++; return; }
-      if (names.has(nameKey(recipe.name))) { duplicates++; return; }
+      if (names.has(nameKey(recipe.name))) {
+        duplicates++;
+        const ref = withoutTime.get(nameKey(recipe.name));
+        if (ref && recipe.time) missingTimes.push({ ref, time: recipe.time });
+        return;
+      }
       names.add(nameKey(recipe.name));
       recipes.push(recipe);
     });
@@ -1188,6 +1199,15 @@ document.getElementById("import-file").onchange = async (e) => {
       invalid && `${invalid} unvollständig`
     ].filter(Boolean).join(", ");
     const skippedText = skipped ? ` Übersprungen: ${skipped}.` : "";
+    if (missingTimes.length > 0 && confirm(`Bei ${missingTimes.length} vorhandenen Rezepten die Zubereitungszeit ergänzen? Sonst ändert sich an ihnen nichts.`)) {
+      for (let i = 0; i < missingTimes.length; i += IMPORT_BATCH_SIZE) {
+        status.textContent = `Zeiten werden ergänzt, ${i} von ${missingTimes.length}...`;
+        const batch = writeBatch(db);
+        missingTimes.slice(i, i + IMPORT_BATCH_SIZE).forEach(({ ref, time }) => batch.update(ref, { time, updatedAt: new Date() }));
+        await batch.commit();
+      }
+      showToast(`${missingTimes.length} Zubereitungszeiten ergänzt!`);
+    }
     if (recipes.length === 0) {
       status.textContent = `Keine neuen Rezepte gefunden.${skippedText}`;
       return;
@@ -1330,6 +1350,7 @@ function showRecipeDetails(recipe) {
     stepsUI.innerHTML = "<p class='italic text-gray-400'>Keine Arbeitsschritte hinterlegt.</p>";
   }
 
+  detailOrigin = Object.keys(views).find(key => key !== "detail" && !views[key].classList.contains("hidden")) || detailOrigin;
   switchView("detail");
 }
 
@@ -1521,6 +1542,120 @@ function renderBringListSelect() {
   if (lists.some(list => list.uuid === lastUsed)) bringListSelect.value = lastUsed;
   document.getElementById("bring-list-row").classList.toggle("hidden", lists.length === 0);
 }
+
+// REZEPT-ASSISTENT
+const ASSISTANT_IDEAS = ["Etwas Schnelles für heute Abend", "Vegetarisch und leicht", "Lust auf Asiatisch", "Viel Eiweiß, wenig Kohlenhydrate", "Etwas Süßes"];
+const assistantChat = document.getElementById("assistant-chat");
+const assistantInput = document.getElementById("assistant-input");
+const assistantSend = document.getElementById("assistant-send");
+let assistantMessages = [];
+let assistantShownIds = [];
+
+ASSISTANT_IDEAS.forEach(idea => {
+  const btn = document.createElement("button");
+  btn.className = "text-xs bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 px-3 py-1.5 rounded-full font-semibold";
+  btn.textContent = idea;
+  btn.onclick = () => askAssistant(idea);
+  document.getElementById("assistant-ideas").appendChild(btn);
+});
+
+function addChatBubble(text, fromUser = false) {
+  const bubble = document.createElement("p");
+  bubble.className = fromUser
+    ? "scroll-mt-20 ml-auto bg-emerald-600 text-white text-sm px-3 py-2 rounded-2xl w-fit max-w-[85%] break-words"
+    : "bg-gray-100 text-gray-800 text-sm px-3 py-2 rounded-2xl w-fit max-w-[85%] break-words";
+  bubble.textContent = text;
+  assistantChat.appendChild(bubble);
+  return bubble;
+}
+
+function addSuggestionCard(recipe, reason) {
+  const n = recipe.nutrition || {};
+  const card = document.createElement("div");
+  card.className = "bg-gray-50 p-3 rounded-xl border border-gray-100 shadow-sm";
+  const title = document.createElement("h4");
+  title.className = "font-bold text-gray-800 text-sm";
+  title.textContent = recipe.name || recipe.title;
+  const facts = document.createElement("p");
+  facts.className = "text-[11px] text-gray-500";
+  facts.textContent = [recipe.time, n.calories && `${Math.round(n.calories)} kcal`, n.protein && `${Math.round(n.protein)} g Eiweiß`].filter(Boolean).join(" · ");
+  const why = document.createElement("p");
+  why.className = "text-xs text-gray-700 mt-1";
+  why.textContent = reason;
+
+  const actions = document.createElement("div");
+  actions.className = "flex gap-2 mt-2";
+  const show = document.createElement("button");
+  show.className = "text-xs bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 px-2.5 py-1.5 rounded-lg font-semibold";
+  show.textContent = "Ansehen";
+  show.onclick = () => showRecipeDetails(recipe);
+  const day = document.createElement("select");
+  day.className = "min-w-0 flex-1 px-2 border rounded-lg text-xs bg-white";
+  day.setAttribute("aria-label", "In den Wochenplan übernehmen");
+  day.add(new Option("In den Wochenplan...", ""));
+  days.forEach(name => day.add(new Option(name, name.toLowerCase())));
+  day.onchange = async () => {
+    const dayId = day.value;
+    if (!dayId) return;
+    day.value = "";
+    if (!Array.isArray(currentPlan[dayId])) currentPlan[dayId] = [];
+    currentPlan[dayId].push({ rId: recipe.id, mult: 1 });
+    await savePlan();
+  };
+  actions.append(show, day);
+  card.append(title, facts, why, actions);
+  assistantChat.appendChild(card);
+}
+
+async function askAssistant(text) {
+  if (assistantSend.disabled) return;
+  const messages = [...assistantMessages, { role: "user", text }];
+  document.getElementById("assistant-intro").classList.add("hidden");
+  document.getElementById("assistant-reset").classList.remove("hidden");
+  const question = addChatBubble(text, true);
+  const waiting = addChatBubble("Ich schaue in deine Rezepte...");
+  waiting.scrollIntoView({ block: "nearest" });
+  assistantSend.disabled = true;
+  try {
+    const { data } = await httpsCallable(functions, "askAssistant")({ messages: messages.slice(-6), shownIds: assistantShownIds });
+    if (!waiting.isConnected) return; // Inzwischen wurde das Gespräch neu begonnen
+    const suggestions = data.recipes
+      .map(({ id, reason }) => ({ recipe: allRecipes.find(r => r.id === id), reason }))
+      .filter(({ recipe }) => recipe);
+    waiting.textContent = data.reply;
+    suggestions.forEach(({ recipe, reason }) => addSuggestionCard(recipe, reason));
+    // Die Namen gehören zum Verlauf, damit Rückfragen wie "das zweite" verstanden werden
+    const names = suggestions.map(({ recipe }) => recipe.name || recipe.title).join(", ");
+    assistantMessages = [...messages, { role: "assistant", text: names ? `Vorschläge: ${names}. ${data.reply}` : data.reply }];
+    assistantShownIds = [...assistantShownIds, ...suggestions.map(({ recipe }) => recipe.id)].slice(-20);
+    question.scrollIntoView({ block: "start", behavior: "smooth" });
+  } catch (err) {
+    console.error(err);
+    if (!waiting.isConnected) return;
+    waiting.textContent = err.code === "functions/internal" ? "Das hat nicht geklappt. Prüfe deine Internetverbindung und versuche es noch einmal." : err.message;
+    waiting.classList.add("text-red-600");
+    if (!assistantInput.value) assistantInput.value = text;
+  } finally {
+    assistantSend.disabled = false;
+  }
+}
+
+document.getElementById("assistant-form").onsubmit = (e) => {
+  e.preventDefault();
+  const text = assistantInput.value.trim();
+  if (!text || assistantSend.disabled) return;
+  assistantInput.value = "";
+  askAssistant(text);
+};
+
+document.getElementById("assistant-reset").onclick = () => {
+  assistantMessages = [];
+  assistantShownIds = [];
+  assistantChat.innerHTML = "";
+  document.getElementById("assistant-intro").classList.remove("hidden");
+  document.getElementById("assistant-reset").classList.add("hidden");
+  assistantInput.focus();
+};
 
 // EINKAUFSLISTE
 async function generateShoppingList() {
