@@ -1521,35 +1521,52 @@ document.getElementById("btn-bring").onclick = async () => {
 };
 
 // EINSTELLUNGEN
-document.getElementById("btn-save-settings").onclick = async () => {
+function showSettingsStatus(message, isError = false) {
+  const status = document.getElementById("settings-status");
+  status.textContent = message;
+  status.classList.toggle("text-red-600", isError);
+  status.classList.toggle("text-emerald-700", !isError);
+}
+
+async function saveSettings() {
   const btn = document.getElementById("btn-save-settings");
+  if (btn.disabled) return;
   const bringEmail = document.getElementById("settings-email").value.trim();
   const bringPassword = document.getElementById("settings-password").value;
+  if (!bringEmail !== !bringPassword) {
+    showSettingsStatus("Bitte trag E-Mail und Passwort deines Bring!-Kontos ein.", true);
+    return;
+  }
   try {
     btn.disabled = true;
-    btn.textContent = "Speichere...";
+    showSettingsStatus("Speichere Zugangsdaten...");
     await setDoc(doc(db, "users", auth.currentUser.uid), { bringEmail, bringPassword }, { merge: true });
-    if (bringEmail && bringPassword) {
-      btn.textContent = "Rufe Listen ab...";
-      await refreshBringLists();
-    }
-    showToast("Einstellungen gespeichert!");
+    if (bringEmail) await refreshBringLists();
+    else showSettingsStatus("Gespeichert. Es sind keine Bring!-Zugangsdaten hinterlegt.");
   } catch (err) {
     console.error(err);
-    alert(`Fehler: ${err.message}`);
+    showSettingsStatus(`Fehler: ${err.message}`, true);
   } finally {
     btn.disabled = false;
-    btn.textContent = "Speichern und Listen abrufen";
   }
+}
+
+document.getElementById("btn-save-settings").onclick = saveSettings;
+// Listen auch ohne Klick abrufen, sobald das Passwort eingetragen ist
+document.getElementById("settings-password").onchange = () => {
+  if (document.getElementById("settings-email").value.trim()) saveSettings();
 };
 
 // Holt die Einkaufslisten aus dem Bring!-Konto und merkt sie im Profil
 async function refreshBringLists() {
+  showSettingsStatus("Rufe deine Bring!-Listen ab...");
   const result = await httpsCallable(functions, "getBringLists")();
   userLists = result.data.lists;
   renderSettingsLists();
   renderBringListSelect();
   await setDoc(doc(db, "users", auth.currentUser.uid), { bringLists: userLists }, { merge: true });
+  if (userLists.length === 0) showSettingsStatus("Angemeldet, aber in deinem Bring!-Konto gibt es keine Listen.", true);
+  else showSettingsStatus(`Gespeichert, ${userLists.length} Bring!-Liste(n) gefunden.`);
 }
 
 function renderSettingsLists() {
@@ -1578,7 +1595,10 @@ async function loadSettings() {
       renderBringListSelect();
       if (userLists.length === 0 && data.bringEmail && data.bringPassword) await refreshBringLists();
     }
-  } catch (err) { console.error(err); }
+  } catch (err) {
+    console.error(err);
+    showSettingsStatus(`Fehler: ${err.message}`, true);
+  }
 }
 
 // REZEPT SPEICHERN / AKTUALISIEREN
