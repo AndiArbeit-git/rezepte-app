@@ -1323,10 +1323,24 @@ function editRecipe(recipe) {
   switchView("create");
 }
 
+// Auswahl der Bring!-Liste, die zuletzt gewählte bleibt auf dem Gerät gemerkt
+const bringListSelect = document.getElementById("bring-list-select");
+bringListSelect.onchange = () => localStorage.setItem("bringListId", bringListSelect.value);
+
+function renderBringListSelect() {
+  const lists = userLists.filter(list => list.uuid);
+  bringListSelect.innerHTML = "";
+  lists.forEach(list => bringListSelect.add(new Option(list.name || list.uuid, list.uuid)));
+  const lastUsed = localStorage.getItem("bringListId");
+  if (lists.some(list => list.uuid === lastUsed)) bringListSelect.value = lastUsed;
+  document.getElementById("bring-list-row").classList.toggle("hidden", lists.length === 0);
+}
+
 // EINKAUFSLISTE
 async function generateShoppingList() {
   const display = document.getElementById("shopping-display");
   if (!display) return;
+  renderBringListSelect();
   display.innerHTML = "<p class='text-gray-400 text-sm italic'>Lade...</p>";
   try {
     const docSnap = await getDoc(doc(db, "weeklyPlan", "current"));
@@ -1401,7 +1415,7 @@ document.getElementById("btn-bring").onclick = async () => {
     btn.disabled = true;
     btn.textContent = "Übertrage...";
     const sendToBringFn = httpsCallable(functions, "sendToBring");
-    const result = await sendToBringFn({ ingredients: toSend });
+    const result = await sendToBringFn({ ingredients: toSend, listId: bringListSelect.value });
     if (result.data.failed?.length > 0) alert(result.data.message);
     else showToast(result.data.message || "Erfolgreich übertragen!");
   } catch (err) {
@@ -1466,6 +1480,7 @@ async function loadSettings() {
       document.getElementById("settings-password").value = data.bringPassword || "";
       userLists = data.bringLists || [];
       renderSettingsLists();
+      renderBringListSelect();
     }
   } catch (err) { console.error(err); }
 }

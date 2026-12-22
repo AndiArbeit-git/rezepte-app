@@ -25,6 +25,11 @@ export const sendToBring = onCall(async (request) => {
     );
   }
 
+  const requestedListId = request.data.listId ?? "";
+  if (typeof requestedListId !== "string") {
+    throw new HttpsError("invalid-argument", "Ungültige Bring!-Liste.");
+  }
+
   const items = toBringItems(ingredients);
   if (items.length === 0) {
     throw new HttpsError(
@@ -58,7 +63,7 @@ export const sendToBring = onCall(async (request) => {
     const bring = new Bring({mail: email, password});
     await bring.login();
 
-    let targetListId = listId;
+    let targetListId = requestedListId.trim() || listId;
     if (!targetListId) {
       // FIX 2: 'loadLists' statt 'getLists' nutzen
       const response = await bring.loadLists();
