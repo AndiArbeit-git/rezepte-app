@@ -1,5 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, doc, setDoc, getDoc, deleteDoc, updateDoc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, doc, setDoc, getDoc, getDocsFromServer, deleteDoc, updateDoc, writeBatch } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-functions.js";
 
@@ -1132,6 +1132,99 @@ document.getElementById("import-servings").onchange = (e) => {
   ingredients.forEach(ing => { ing.amount *= servings / importedRecipe.servings; });
   importedRecipe.servings = servings;
   renderIngredients();
+};
+
+// REZEPTE AUS EINER DATEI IMPORTIEREN
+const IMPORT_BATCH_SIZE = 100; // Firestore erlaubt höchstens 500 Schreibvorgänge auf einmal
+const nameKey = (name) => String(name || "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const numberOrNull = (value) => Number.isFinite(value) && value >= 0 ? value : null;
+
+// Übernimmt nur die Felder, die die App kennt, null bei unvollständigen Rezepten
+function readFileRecipe(r) {
+  const name = typeof r?.name === "string" ? r.name.trim() : "";
+  const ings = (Array.isArray(r?.ingredients) ? r.ingredients : [])
+    .filter(ing => typeof ing?.name === "string" && ing.name.trim())
+    .map(ing => ({ name: ing.name.trim(), amount: roundAmount(numberOrNull(ing.amount) || 0), unit: String(ing.unit || "") }));
+  if (!nameKey(name) || ings.length === 0) return null;
+  const n = r.nutrition || {};
+  return {
+    name,
+    ingredients: ings,
+    steps: (Array.isArray(r.steps) ? r.steps : []).filter(step => typeof step === "string" && step.trim()),
+    nutrition: { calories: numberOrNull(n.calories), protein: numberOrNull(n.protein), carbs: numberOrNull(n.carbs), fat: numberOrNull(n.fat) },
+    ...(r.servings > 0 && { servings: r.servings }),
+    ...(typeof r.source === "string" && r.source && { source: r.source })
+  };
+}
+
+document.getElementById("import-file").onchange = async (e) => {
+  const input = e.target;
+  const file = input.files[0];
+  if (!file) return;
+  const status = document.getElementById("import-file-status");
+  let saved = 0;
+  input.disabled = true;
+  try {
+    status.textContent = "Datei wird geprüft...";
+    let data;
+    try { data = JSON.parse(await file.text()); } catch { data = null; }
+    if (!Array.isArray(data)) throw new Error("Das ist keine gültige Rezeptdatei.");
+
+    // Vorhandene Namen überspringen, damit ein zweiter Import nichts verdoppelt
+    const existing = await getDocsFromServer(collection(db, "recipes"));
+    const names = new Set(existing.docs.map(d => nameKey(d.data().name || d.data().title)));
+    const recipes = [];
+    let duplicates = 0;
+    let invalid = 0;
+    data.forEach(entry => {
+      const recipe = readFileRecipe(entry);
+      if (!recipe) { invalid++; return; }
+      if (names.has(nameKey(recipe.name))) { duplicates++; return; }
+      names.add(nameKey(recipe.name));
+      recipes.push(recipe);
+    });
+    const skipped = [
+      duplicates && `${duplicates} schon vorhanden`,
+      invalid && `${invalid} unvollständig`
+    ].filter(Boolean).join(", ");
+    const skippedText = skipped ? ` Übersprungen: ${skipped}.` : "";
+    if (recipes.length === 0) {
+      status.textContent = `Keine neuen Rezepte gefunden.${skippedText}`;
+      return;
+    }
+    if (!confirm(`${recipes.length} neue Rezepte in die Datenbank übernehmen?${skippedText}`)) {
+      status.textContent = "Import abgebrochen.";
+      return;
+    }
+
+    const start = Date.now();
+    for (let i = 0; i < recipes.length; i += IMPORT_BATCH_SIZE) {
+      status.textContent = `${saved} von ${recipes.length} gespeichert...`;
+      const batch = writeBatch(db);
+      const part = recipes.slice(i, i + IMPORT_BATCH_SIZE);
+      part.forEach((recipe, j) => {
+        batch.set(doc(collection(db, "recipes")), {
+          ...recipe,
+          authorId: auth.currentUser.uid,
+          // Die Liste zeigt Neues zuerst, so bleibt die Reihenfolge der Datei erhalten
+          createdAt: new Date(start - i - j),
+          updatedAt: new Date(start)
+        });
+      });
+      await batch.commit();
+      saved += part.length;
+    }
+    status.textContent = `${saved} Rezepte importiert.${skippedText}`;
+    showToast(`${saved} Rezepte importiert!`);
+  } catch (err) {
+    console.error(err);
+    status.textContent = saved > 0
+      ? `Abgebrochen nach ${saved} Rezepten: ${err.message} Wähle die Datei noch einmal aus, um den Rest zu übernehmen.`
+      : `Import nicht möglich: ${err.message}`;
+  } finally {
+    input.disabled = false;
+    input.value = "";
+  }
 };
 
 // REZEPT-LISTE RENDERN
