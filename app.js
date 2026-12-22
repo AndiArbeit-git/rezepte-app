@@ -1163,7 +1163,7 @@ days.forEach(day => {
     <div class="space-y-1">
       <select id="select-${dayId}" class="w-full p-1 border rounded text-[10px] bg-white focus:outline-none"></select>
       <div class="flex gap-1">
-        <input type="number" id="mult-${dayId}" value="1" min="1" class="flex-1 p-1 border rounded text-[10px] text-center bg-white">
+        <input type="number" id="mult-${dayId}" value="1" min="1" class="flex-1 min-w-0 p-1 border rounded text-[10px] text-center bg-white">
         <button id="add-to-${dayId}" class="bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1 rounded text-xs font-bold">+</button>
       </div>
     </div>
@@ -1187,7 +1187,27 @@ async function savePlan() {
   } catch (err) { console.error(err); }
 }
 
+function countPlanItems() {
+  return Object.values(currentPlan).reduce((sum, items) => sum + (Array.isArray(items) ? items.length : 0), 0);
+}
+
+// WOCHENPLAN ZURÜCKSETZEN (Der Plan ist für alle Nutzer derselbe, Rezepte bleiben erhalten)
+document.getElementById("btn-reset-plan").onclick = async () => {
+  const count = countPlanItems();
+  if (count === 0) return;
+  const entries = count === 1 ? "1 Eintrag wird" : `${count} Einträge werden`;
+  if (!confirm(`Wochenplan wirklich leeren?\n\n${entries} für alle Nutzer entfernt. Deine Rezepte bleiben erhalten.`)) return;
+  try {
+    await setDoc(doc(db, "weeklyPlan", "current"), {});
+    showToast("Wochenplan geleert!");
+  } catch (err) {
+    console.error(err);
+    alert("Der Wochenplan konnte nicht geleert werden!");
+  }
+};
+
 function renderWeeklyPlanUI() {
+  document.getElementById("btn-reset-plan").disabled = countPlanItems() === 0;
   let weeklyNut = { calories: 0, protein: 0, carbs: 0, fat: 0 };
   days.forEach(day => {
     const dayId = day.toLowerCase();
@@ -1275,13 +1295,6 @@ onSnapshot(doc(db, "weeklyPlan", "current"), (docSnap) => {
   currentPlan = docSnap.exists() ? docSnap.data() : {};
   renderWeeklyPlanUI();
 });
-
-document.getElementById("btn-reset-plan").onclick = async () => {
-  if (confirm("Wochenplan wirklich zurücksetzen?")) {
-    currentPlan = {};
-    await savePlan();
-  }
-};
 
 async function deleteRecipe(id) {
   if (confirm("Rezept wirklich löschen?")) {
