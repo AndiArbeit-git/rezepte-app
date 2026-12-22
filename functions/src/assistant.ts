@@ -2,8 +2,9 @@ import {onCall, HttpsError} from "firebase-functions/v2/https";
 import {FieldValue, getFirestore} from "firebase-admin/firestore";
 import {
   ADVICE_MODEL,
-  askModel,
+  askModels,
   ChatMessage,
+  errorCode,
   hasApiKey,
   JsonSchema,
   RateLimitError,
@@ -120,8 +121,10 @@ function advicePrompt({recipes, relaxed}: SearchResult): string {
 
   return `Du bist der freundliche Kochberater einer privaten Rezepte-App. \
 Antworte auf Deutsch, per Du und kurz. Es ist ${month}.
-Empfiehl 2 bis ${MAX_PICKS} Rezepte aus der Liste unten, die am besten zum \
-Wunsch passen, das beste zuerst. Erfinde keine Rezepte und keine \
+Empfiehl 3 bis ${MAX_PICKS} Rezepte aus der Liste unten, die am besten zum \
+Wunsch passen, das beste zuerst, weniger nur, wenn nicht mehr passen. \
+Bevorzuge richtige Gerichte vor Eingelegtem, Brot, Aufstrichen und Beilagen, \
+außer danach wird gefragt. Erfinde keine Rezepte und keine \
 Eigenschaften, die nicht in der Liste stehen.
 - reply: ein bis zwei Sätze ohne Nummern und ohne Aufzählung der Rezepte, \
 die App zeigt sie darunter an. Ist der Wunsch sehr vage, stell zusätzlich \
@@ -251,22 +254,22 @@ export const askAssistant = onCall({
 
     const [recipes, query] = await Promise.all([
       loadRecipes(),
-      askModel<RecipeQuery>(
-        SEARCH_MODEL,
+      askModels<RecipeQuery>(
+        [SEARCH_MODEL, ADVICE_MODEL],
         [{role: "system", content: QUERY_PROMPT}, ...messages],
         QUERY_FORMAT,
-        1000
+        1500
       ),
     ]);
     const found = searchRecipes(
       recipes, {...EMPTY_QUERY, ...query}, shownIds, MAX_CANDIDATES
     );
 
-    const advice = await askModel<Advice>(
-      ADVICE_MODEL,
+    const advice = await askModels<Advice>(
+      [ADVICE_MODEL, SEARCH_MODEL],
       [{role: "system", content: advicePrompt(found)}, ...messages],
       ADVICE_FORMAT,
-      1200
+      1500
     );
 
     const picks = new Map<string, {id: string; reason: string}>();
@@ -290,7 +293,8 @@ export const askAssistant = onCall({
     }
     throw new HttpsError(
       "unavailable",
-      "Der Assistent ist gerade nicht erreichbar. Versuche es später erneut."
+      "Der Assistent ist gerade nicht erreichbar. Versuche es später erneut.",
+      {cause: errorCode(error)}
     );
   }
 });
