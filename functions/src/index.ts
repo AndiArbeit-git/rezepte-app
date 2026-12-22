@@ -7,6 +7,71 @@ import {Ingredient, saveBringItem, toBringItems} from "./bring";
 initializeApp();
 const db = getFirestore();
 
+/**
+ * Meldet den Nutzer mit den Zugangsdaten aus seinem Profil bei Bring! an.
+ * @param {string} uid Firebase-ID des Nutzers
+ * @return {Promise} Angemeldeter Client und die früher gespeicherte Liste
+ */
+async function loginToBring(
+  uid: string
+): Promise<{bring: Bring; listId?: string}> {
+  const userSnap = await db.doc(`users/${uid}`).get();
+  if (!userSnap.exists) {
+    throw new HttpsError(
+      "not-found",
+      "Keine Bring!-Zugangsdaten gefunden."
+    );
+  }
+
+  const userData = userSnap.data();
+  const email = userData?.bringEmail;
+  const password = userData?.bringPassword;
+
+  if (!email || !password) {
+    throw new HttpsError(
+      "failed-precondition",
+      "Bring!-E-Mail oder Passwort fehlt im Profil."
+    );
+  }
+
+  // FIX 1: 'mail' statt 'email' nutzen
+  const bring = new Bring({mail: email, password});
+  try {
+    await bring.login();
+  } catch (error) {
+    console.error("Bring!-Anmeldung fehlgeschlagen:", error);
+    throw new HttpsError(
+      "failed-precondition",
+      "Die Anmeldung bei Bring! ist fehlgeschlagen. Prüfe E-Mail und " +
+      "Passwort in den Einstellungen."
+    );
+  }
+  return {bring, listId: userData?.bringListId};
+}
+
+export const getBringLists = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError(
+      "unauthenticated",
+      "Der Nutzer muss angemeldet sein."
+    );
+  }
+
+  const {bring} = await loginToBring(request.auth.uid);
+  try {
+    const {lists} = await bring.loadLists();
+    return {
+      lists: lists.map(({name, listUuid}) => ({name, uuid: listUuid})),
+    };
+  } catch (error) {
+    console.error("Fehler beim Abruf der Bring!-Listen:", error);
+    throw new HttpsError(
+      "unavailable",
+      "Deine Bring!-Listen konnten nicht abgerufen werden."
+    );
+  }
+});
+
 export const sendToBring = onCall(async (request) => {
   if (!request.auth) {
     throw new HttpsError(
@@ -39,29 +104,7 @@ export const sendToBring = onCall(async (request) => {
   }
 
   try {
-    const userSnap = await db.doc(`users/${uid}`).get();
-    if (!userSnap.exists) {
-      throw new HttpsError(
-        "not-found",
-        "Keine Bring!-Zugangsdaten gefunden."
-      );
-    }
-
-    const userData = userSnap.data();
-    const email = userData?.bringEmail;
-    const password = userData?.bringPassword;
-    const listId = userData?.bringListId;
-
-    if (!email || !password) {
-      throw new HttpsError(
-        "failed-precondition",
-        "Bring!-E-Mail oder Passwort fehlt im Profil."
-      );
-    }
-
-    // FIX 1: 'mail' statt 'email' nutzen
-    const bring = new Bring({mail: email, password});
-    await bring.login();
+    const {bring, listId} = await loginToBring(uid);
 
     let targetListId = requestedListId.trim() || listId;
     if (!targetListId) {
@@ -90,8 +133,8 @@ export const sendToBring = onCall(async (request) => {
     if (failed.length === items.length) {
       throw new HttpsError(
         "unavailable",
-        "Bring! hat keine Zutat angenommen. Prüfe die Listen-UUID in den " +
-        "Einstellungen oder versuche es später erneut."
+        "Bring! hat keine Zutat angenommen. Ruf deine Listen in den " +
+        "Einstellungen neu ab oder versuche es später erneut."
       );
     }
 

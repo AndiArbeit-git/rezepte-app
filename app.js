@@ -1523,46 +1523,48 @@ document.getElementById("btn-bring").onclick = async () => {
 // EINSTELLUNGEN
 document.getElementById("btn-save-settings").onclick = async () => {
   const btn = document.getElementById("btn-save-settings");
+  const bringEmail = document.getElementById("settings-email").value.trim();
+  const bringPassword = document.getElementById("settings-password").value;
   try {
     btn.disabled = true;
-    await setDoc(doc(db, "users", auth.currentUser.uid), {
-      bringEmail: document.getElementById("settings-email").value.trim(),
-      bringPassword: document.getElementById("settings-password").value,
-      bringLists: userLists
-    }, { merge: true });
+    btn.textContent = "Speichere...";
+    await setDoc(doc(db, "users", auth.currentUser.uid), { bringEmail, bringPassword }, { merge: true });
+    if (bringEmail && bringPassword) {
+      btn.textContent = "Rufe Listen ab...";
+      await refreshBringLists();
+    }
     showToast("Einstellungen gespeichert!");
-  } catch (err) { console.error(err); } finally { btn.disabled = false; }
+  } catch (err) {
+    console.error(err);
+    alert(`Fehler: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Speichern und Listen abrufen";
+  }
 };
+
+// Holt die Einkaufslisten aus dem Bring!-Konto und merkt sie im Profil
+async function refreshBringLists() {
+  const result = await httpsCallable(functions, "getBringLists")();
+  userLists = result.data.lists;
+  renderSettingsLists();
+  renderBringListSelect();
+  await setDoc(doc(db, "users", auth.currentUser.uid), { bringLists: userLists }, { merge: true });
+}
 
 function renderSettingsLists() {
   const container = document.getElementById("settings-lists-container");
-  if (!container) return;
   container.innerHTML = "";
-  userLists.forEach((list, idx) => {
-    const div = document.createElement("div");
-    div.className = "flex gap-2 mb-2 items-center";
-    div.innerHTML = `
-      <input type="text" value="${list.name || ''}" placeholder="Name (z.B. REWE)" class="flex-1 px-2 py-1 border rounded text-xs">
-      <input type="text" value="${list.uuid || ''}" placeholder="UUID" class="flex-1 px-2 py-1 border rounded text-xs">
-    `;
-    const inputs = div.querySelectorAll("input");
-    inputs[0].oninput = (e) => { userLists[idx].name = e.target.value.trim(); };
-    inputs[1].oninput = (e) => { userLists[idx].uuid = e.target.value.trim(); };
-    
-    const delBtn = document.createElement("button");
-    delBtn.type = "button";
-    delBtn.textContent = "−";
-    delBtn.className = "text-red-500 font-bold px-2 text-lg hover:text-red-700";
-    delBtn.onclick = () => { userLists.splice(idx, 1); renderSettingsLists(); };
-    div.appendChild(delBtn);
-    container.appendChild(div);
+  if (userLists.length === 0) {
+    container.innerHTML = "<li class='text-gray-400 italic'>Noch keine Listen abgerufen.</li>";
+    return;
+  }
+  userLists.forEach(list => {
+    const li = document.createElement("li");
+    li.textContent = list.name || list.uuid;
+    container.appendChild(li);
   });
 }
-
-document.getElementById("btn-add-list").onclick = () => {
-  userLists.push({ name: "", uuid: "" });
-  renderSettingsLists();
-};
 
 async function loadSettings() {
   try {
@@ -1574,6 +1576,7 @@ async function loadSettings() {
       userLists = data.bringLists || [];
       renderSettingsLists();
       renderBringListSelect();
+      if (userLists.length === 0 && data.bringEmail && data.bringPassword) await refreshBringLists();
     }
   } catch (err) { console.error(err); }
 }
