@@ -1409,7 +1409,10 @@ document.getElementById("import-images").onchange = async (e) => {
       const done = uploads.filter(u => u.status === "fulfilled").map(u => u.value);
       try {
         const failed = uploads.find(u => u.status === "rejected");
-        if (failed) throw failed.reason;
+        if (failed) {
+          console.error(failed.reason);
+          throw new Error("Ein Bild konnte nicht hochgeladen werden.");
+        }
         const batch = writeBatch(db);
         done.forEach(({ ref, field, data }) => batch.update(ref, {
           [field]: data,
