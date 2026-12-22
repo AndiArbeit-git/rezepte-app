@@ -137,7 +137,7 @@ days.forEach(day => {
     <div class="space-y-1">
       <select id="select-${dayId}" class="w-full p-1 border rounded text-[10px] bg-white focus:outline-none"></select>
       <div class="flex gap-1">
-        <input type="number" id="mult-${dayId}" value="1" min="1" class="flex-1 p-1 border rounded text-[10px] text-center">
+        <input type="number" id="mult-${dayId}" value="1" min="1" class="flex-1 min-w-0 p-1 border rounded text-[10px] text-center">
         <button id="add-to-${dayId}" class="bg-indigo-600 text-white px-2.5 py-1 rounded text-xs font-bold">+</button>
       </div>
     </div>
