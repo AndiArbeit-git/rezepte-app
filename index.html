@@ -27,6 +27,26 @@
 <!-- 1. BILDSCHIRM: REZEPT ERSTELLEN / BEARBEITEN -->
 <div id="view-create" class="bg-white rounded-2xl shadow-xl p-6 border max-w-md mx-auto">
 <h2 id="form-title" class="text-xl font-bold text-gray-800 mb-4 text-center">Neues Rezept anlegen</h2>
+
+<!-- Import per Link -->
+<div id="import-box" class="mb-4 bg-indigo-50 p-4 rounded-xl border border-indigo-100">
+<form id="import-form">
+<label for="import-url" class="block text-xs font-bold text-indigo-800 mb-2">Rezept per Link importieren</label>
+<div class="flex gap-1.5 items-center">
+<input type="text" inputmode="url" id="import-url" placeholder="Link, z. B. von Chefkoch" class="min-w-0 flex-1 px-2 py-1.5 border rounded-lg text-xs bg-white">
+<button id="btn-import" class="bg-indigo-600 hover:bg-indigo-700 text-white px-3 h-8 rounded-lg text-xs font-bold disabled:opacity-50">Laden</button>
+</div>
+</form>
+<div id="import-servings-row" class="hidden mt-3 text-xs text-gray-700">
+<label class="flex items-center gap-2">
+<span class="font-semibold">Zutaten für</span>
+<input type="number" id="import-servings" min="1" class="w-14 px-1 py-1 border rounded-lg text-xs text-center bg-white">
+<span class="font-semibold">Portionen</span>
+</label>
+<p class="mt-1 text-gray-500">Änderst du die Zahl, werden die Mengen umgerechnet.</p>
+</div>
+</div>
+
 <input type="text" id="title" placeholder="Rezeptname" class="w-full px-3 py-2 border rounded-lg mb-4 text-sm">
 
 <!-- Zutaten Sektion -->

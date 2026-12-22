@@ -919,6 +919,7 @@ let searchQuery = "";
 let currentShoppingList = [];
 const checkedItems = new Set(); // Abgehakte Zutaten werden nicht an Bring! gesendet
 let editingRecipeId = null;
+let importedRecipe = null; // Quelle und Portionen eines per Link importierten Rezepts
 let userLists = [];
 const days = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
 
@@ -999,13 +1000,17 @@ document.getElementById("search").addEventListener("input", (e) => {
 });
 
 // ZUTATEN VERWALTEN
+const roundAmount = (amount) => Math.round(amount * 100) / 100;
+
 function renderIngredients() {
   const listUI = document.getElementById("list");
   listUI.innerHTML = "";
   ingredients.forEach((ing, index) => {
     const li = document.createElement("li");
     li.className = "flex justify-between items-center bg-white border border-emerald-100 p-2 rounded-lg text-xs text-gray-700 shadow-sm";
-    li.innerHTML = `<span>${ing.amount > 0 ? ing.amount : ""} ${ing.unit} ${ing.name}</span>`;
+    const text = document.createElement("span");
+    text.textContent = `${ing.amount > 0 ? roundAmount(ing.amount) : ""} ${ing.unit} ${ing.name}`;
+    li.appendChild(text);
     const btn = document.createElement("button");
     btn.textContent = "−"; 
     btn.className = "text-red-500 font-bold px-1 hover:text-red-700";
@@ -1035,7 +1040,10 @@ function renderSteps() {
   recipeSteps.forEach((step, index) => {
     const li = document.createElement("li");
     li.className = "flex justify-between items-center bg-white border border-amber-100 p-2 rounded-lg text-xs text-gray-700 shadow-sm gap-2";
-    li.innerHTML = `<span class="flex-1">${step}</span>`;
+    const text = document.createElement("span");
+    text.className = "flex-1";
+    text.textContent = step;
+    li.appendChild(text);
     const btn = document.createElement("button");
     btn.textContent = "−";
     btn.className = "text-red-500 font-bold px-1 hover:text-red-700";
@@ -1068,7 +1076,63 @@ function resetForm() {
   recipeSteps = [];
   renderIngredients();
   renderSteps();
+  setImportedRecipe(null);
+  document.getElementById("import-box").classList.remove("hidden");
 }
+
+// REZEPT PER LINK IMPORTIEREN
+function setImportedRecipe(recipe) {
+  importedRecipe = recipe;
+  const servings = recipe?.servings;
+  document.getElementById("import-servings").value = servings || "";
+  document.getElementById("import-servings-row").classList.toggle("hidden", !servings);
+}
+
+document.getElementById("import-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const input = document.getElementById("import-url");
+  const btn = document.getElementById("btn-import");
+  // Beim Teilen am Handy steht oft noch Text vor dem Link
+  const text = input.value.trim();
+  const url = text.match(/https?:\/\/\S+/i)?.[0] || (/^[^\s/]+\.[^\s]+$/.test(text) ? `https://${text}` : "");
+  if (!url) return alert("Bitte füge einen Link zu einem Rezept ein!");
+  const hasInput = document.getElementById("title").value || ingredients.length > 0 || recipeSteps.length > 0;
+  if (hasInput && !confirm("Der Import ersetzt deine bisherigen Eingaben. Fortfahren?")) return;
+  try {
+    btn.disabled = true;
+    btn.textContent = "Lade...";
+    const { data } = await httpsCallable(functions, "importRecipe")({ url });
+    if (editingRecipeId) return; // Inzwischen wurde ein anderes Rezept zum Bearbeiten geöffnet
+    document.getElementById("title").value = data.name;
+    ["calories", "protein", "carbs", "fat"].forEach(field => {
+      document.getElementById(field).value = data.nutrition[field] || "";
+    });
+    ingredients = data.ingredients;
+    recipeSteps = data.steps;
+    renderIngredients();
+    renderSteps();
+    setImportedRecipe({ sourceUrl: data.sourceUrl, servings: data.servings });
+    input.value = "";
+    showToast("Rezept geladen. Bitte prüfen und speichern!");
+  } catch (err) {
+    console.error(err);
+    alert(`Import nicht möglich: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Laden";
+  }
+};
+
+document.getElementById("import-servings").onchange = (e) => {
+  const servings = parseFloat(e.target.value);
+  if (!(servings > 0)) {
+    e.target.value = importedRecipe.servings;
+    return;
+  }
+  ingredients.forEach(ing => { ing.amount *= servings / importedRecipe.servings; });
+  importedRecipe.servings = servings;
+  renderIngredients();
+};
 
 // REZEPT-LISTE RENDERN
 function renderRecipesList() {
@@ -1084,7 +1148,16 @@ function renderRecipesList() {
   filtered.forEach((recipe) => {
     const card = document.createElement("div");
     card.className = "bg-gray-50 p-4 rounded-xl border border-gray-100 shadow-sm";
-    card.innerHTML = `<h4 class="font-bold text-gray-800 text-sm mb-2">${recipe.name || recipe.title || "Unbenanntes Rezept"}</h4>`;
+    const title = document.createElement("h4");
+    title.className = "font-bold text-gray-800 text-sm mb-2";
+    title.textContent = recipe.name || recipe.title || "Unbenanntes Rezept";
+    card.appendChild(title);
+    if (recipe.servings) {
+      const servings = document.createElement("p");
+      servings.className = "text-[11px] text-gray-500 mb-1";
+      servings.textContent = `Zutaten für ${recipe.servings} ${recipe.servings === 1 ? "Portion" : "Portionen"}`;
+      card.appendChild(servings);
+    }
     
     // Zutaten-Anzeige
     const ingList = document.createElement("ul");
@@ -1103,6 +1176,16 @@ function renderRecipesList() {
       stepToggle.textContent = `📜 ${recipe.steps.length} Arbeitsschritte anzeigen`;
       stepToggle.onclick = () => showRecipeDetails(recipe);
       card.appendChild(stepToggle);
+    }
+
+    if (recipe.sourceUrl?.startsWith("https://")) {
+      const link = document.createElement("a");
+      link.href = recipe.sourceUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.className = "inline-block mb-3 text-[11px] text-indigo-600 underline";
+      link.textContent = "Zum Originalrezept";
+      card.appendChild(link);
     }
 
     const btnContainer = document.createElement("div");
@@ -1134,14 +1217,21 @@ function showRecipeDetails(recipe) {
   const ingUI = document.getElementById("detail-ingredients");
   ingUI.innerHTML = "";
   recipe.ingredients?.forEach(ing => {
-    ingUI.innerHTML += `<li><b>${ing.amount > 0 ? ing.amount : ""} ${ing.unit}</b> ${ing.name}</li>`;
+    const li = document.createElement("li");
+    const amount = document.createElement("b");
+    amount.textContent = `${ing.amount > 0 ? ing.amount : ""} ${ing.unit}`;
+    li.append(amount, ` ${ing.name}`);
+    ingUI.appendChild(li);
   });
 
   const stepsUI = document.getElementById("detail-steps");
   stepsUI.innerHTML = "";
   if (recipe.steps && recipe.steps.length > 0) {
     recipe.steps.forEach(step => {
-      stepsUI.innerHTML += `<li class="pl-1">${step}</li>`;
+      const li = document.createElement("li");
+      li.className = "pl-1";
+      li.textContent = step;
+      stepsUI.appendChild(li);
     });
   } else {
     stepsUI.innerHTML = "<p class='italic text-gray-400'>Keine Arbeitsschritte hinterlegt.</p>";
@@ -1238,8 +1328,9 @@ function renderWeeklyPlanUI() {
       const infoDiv = document.createElement("div");
       infoDiv.className = "flex-1 cursor-pointer";
       infoDiv.innerHTML = `
-        <div class="font-semibold text-gray-700 hover:text-indigo-600">${item.mult}x ${rName}</div>
+        <div class="font-semibold text-gray-700 hover:text-indigo-600"></div>
         <div class="text-[8px] text-gray-400">${cal} kcal</div>`;
+      infoDiv.firstElementChild.textContent = `${item.mult}x ${rName}`;
       infoDiv.onclick = () => showRecipeDetails(recipe);
       li.appendChild(infoDiv);
       
@@ -1285,7 +1376,7 @@ onSnapshot(q, (snapshot) => {
     if (!select) return;
     const currentVal = select.value;
     select.innerHTML = '<option value="">+ Rezept</option>';
-    allRecipes.forEach(r => { select.innerHTML += `<option value="${r.id}">${r.name || r.title}</option>`; });
+    allRecipes.forEach(r => select.add(new Option(r.name || r.title, r.id)));
     select.value = currentVal;
   });
   renderWeeklyPlanUI();
@@ -1307,6 +1398,8 @@ async function deleteRecipe(id) {
 
 function editRecipe(recipe) {
   editingRecipeId = recipe.id;
+  setImportedRecipe(null);
+  document.getElementById("import-box").classList.add("hidden");
   document.getElementById("form-title").textContent = "Rezept bearbeiten";
   document.getElementById("title").value = recipe.name || recipe.title || "";
   document.getElementById("calories").value = recipe.nutrition?.calories || "";
@@ -1482,9 +1575,10 @@ document.getElementById("save").addEventListener("click", async () => {
   
   const data = {
     name: title,
-    ingredients: ingredients,
+    ingredients: ingredients.map(ing => ({ ...ing, amount: roundAmount(ing.amount) })),
     steps: recipeSteps,
     nutrition: { calories, protein, carbs, fat },
+    ...(importedRecipe && { sourceUrl: importedRecipe.sourceUrl, servings: importedRecipe.servings }),
     updatedAt: new Date()
   };
 
