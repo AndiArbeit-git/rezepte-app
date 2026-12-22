@@ -73,3 +73,8 @@ gha-creds-*.json
 
 # Für Firebase Hosting erzeugt
 dist/
+
+# Geheime Schlüssel, niemals einchecken
+*serviceAccount*.json
+*service-account*.json
+github-deploy*.json
