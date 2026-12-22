@@ -1317,6 +1317,15 @@ document.getElementById("import-file").onchange = async (e) => {
   }
 };
 
+// Aus "2023-06.pdf, Seite 10" wird "Heft 6/2023, Seite 10 im Scan". Die Seite
+// zählt im PDF, die im Heft gedruckte Seitenzahl weicht davon ab.
+function sourceText(recipe) {
+  const [, file, page] = /^(.+)\.pdf, Seite (\d+)$/.exec(recipe.source || "") || [];
+  if (!file) return recipe.source ? `Quelle: ${recipe.source}` : "";
+  const [, year, issue] = /^(\d{4})-(\d{2})$/.exec(file) || [];
+  return `Quelle: ${year ? `Heft ${Number(issue)}/${year}` : `Scan „${file}“`}, Seite ${page}${year ? " im Scan" : ""}`;
+}
+
 // REZEPT-LISTE RENDERN
 function renderRecipesList() {
   const displayDiv = document.getElementById("recipes-display");
@@ -1369,6 +1378,13 @@ function renderRecipesList() {
       card.appendChild(stepToggle);
     }
 
+    if (sourceText(recipe)) {
+      const source = document.createElement("p");
+      source.className = "text-[11px] text-gray-500 mb-3";
+      source.textContent = sourceText(recipe);
+      card.appendChild(source);
+    }
+
     if (recipe.sourceUrl?.startsWith("https://")) {
       const link = document.createElement("a");
       link.href = recipe.sourceUrl;
@@ -1409,6 +1425,8 @@ function showRecipeDetails(recipe) {
   const n = recipe.nutrition || {};
   document.getElementById("detail-nutrition").textContent = `${n.calories ? n.calories + ' kcal | ' : ''}${n.protein ? 'E: ' + n.protein + 'g | ' : ''}${n.carbs ? 'KH: ' + n.carbs + 'g | ' : ''}${n.fat ? 'F: ' + n.fat + 'g' : ''}`;
   
+  document.getElementById("detail-source").textContent = sourceText(recipe);
+
   const ingUI = document.getElementById("detail-ingredients");
   ingUI.innerHTML = "";
   recipe.ingredients?.forEach(ing => {
