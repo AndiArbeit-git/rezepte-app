@@ -27,6 +27,7 @@ let allRecipes = [];
 let currentPlan = {};
 let searchQuery = "";
 let currentShoppingList = [];
+const checkedItems = new Set(); // Abgehakte Zutaten werden nicht an Bring! gesendet
 
 const days = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
 
@@ -259,6 +260,8 @@ async function generateShoppingList() {
   try {
     const docSnap = await getDoc(doc(db, "weeklyPlan", "current"));
     if (!docSnap.exists()) {
+      currentShoppingList = [];
+      document.getElementById("btn-bring").classList.add("hidden");
       display.innerHTML = "<p class='text-gray-400 text-sm italic'>Wochenplan leer.</p>";
       return;
     }
@@ -275,7 +278,7 @@ async function generateShoppingList() {
           if (accumulated[key]) {
             accumulated[key].amount += amount;
           } else {
-            accumulated[key] = { name: ing.name, amount, unit: ing.unit };
+            accumulated[key] = { key, name: ing.name, amount, unit: ing.unit };
           }
         });
       });
@@ -288,11 +291,24 @@ async function generateShoppingList() {
     }
     display.innerHTML = "";
     currentShoppingList.forEach(item => {
-      display.innerHTML += `
-        <div class="flex items-center gap-2 p-2 hover:bg-gray-50 rounded-lg text-sm text-gray-700 border-b">
-          <input type="checkbox" class="w-4 h-4 text-emerald-600 border-gray-300 rounded">
-          <span><b>${item.amount > 0 ? Number(item.amount.toFixed(1)) : ""} ${item.unit}</b> ${item.name}</span>
-        </div>`;
+      const row = document.createElement("label");
+      row.className = "flex items-center gap-2 p-2 hover:bg-gray-50 rounded-lg text-sm text-gray-700 border-b cursor-pointer";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.className = "w-4 h-4 text-emerald-600 border-gray-300 rounded";
+      checkbox.checked = checkedItems.has(item.key);
+      const text = document.createElement("span");
+      const amount = document.createElement("b");
+      amount.textContent = item.amount > 0 ? `${Number(item.amount.toFixed(1))} ${item.unit}` : "";
+      text.append(amount, ` ${item.name}`);
+      text.classList.toggle("line-through", checkbox.checked);
+      checkbox.onchange = () => {
+        if (checkbox.checked) checkedItems.add(item.key);
+        else checkedItems.delete(item.key);
+        text.classList.toggle("line-through", checkbox.checked);
+      };
+      row.append(checkbox, text);
+      display.appendChild(row);
     });
     document.getElementById("btn-bring").classList.remove("hidden");
   } catch (err) { console.error(err); }
@@ -305,11 +321,16 @@ document.getElementById("btn-bring").onclick = async () => {
   const btn = document.getElementById("btn-bring");
   try {
     if (currentShoppingList.length === 0) return alert("Einkaufsliste ist leer!");
+    const toSend = currentShoppingList
+      .filter(item => !checkedItems.has(item.key))
+      .map(({ name, amount, unit }) => ({ name, amount, unit }));
+    if (toSend.length === 0) return alert("Alle Zutaten sind abgehakt, es gibt nichts zu senden.");
     btn.disabled = true;
     btn.textContent = "Übertrage...";
     const sendToBringFn = httpsCallable(functions, "sendToBring");
-    const result = await sendToBringFn({ ingredients: currentShoppingList });
-    showToast(result.data.message || "Erfolgreich übertragen!");
+    const result = await sendToBringFn({ ingredients: toSend });
+    if (result.data.failed?.length > 0) alert(result.data.message);
+    else showToast(result.data.message || "Erfolgreich übertragen!");
   } catch (err) {
     console.error(err);
     alert(`Fehler beim Senden: ${err.message}`);
