@@ -19,6 +19,8 @@ export interface ImportedRecipe {
     fat: number | null;
   };
   steps: string[];
+  /** Link zum Foto, möglicherweise relativ; leer, wenn keins angegeben ist. */
+  imageLink: string;
 }
 
 type JsonObject = Record<string, unknown>;
@@ -219,6 +221,30 @@ function parseSteps(value: unknown): string[] {
 }
 
 /**
+ * Liest den Link zum ersten Foto.
+ * @param {unknown} value Text, ImageObject oder eine Liste davon
+ * @return {string} Link, leer ohne Foto
+ */
+function parseImage(value: unknown): string {
+  if (typeof value === "string") return decodeHTML(value).trim();
+  if (Array.isArray(value)) return value.map(parseImage).find(Boolean) ?? "";
+  if (!value || typeof value !== "object") return "";
+  const image = value as JsonObject;
+  return parseImage(image.url ?? image.contentUrl);
+}
+
+/**
+ * Liest das Vorschaubild, das Seiten für soziale Netzwerke angeben.
+ * @param {string} html Quelltext der Seite
+ * @return {string} Link, leer ohne Vorschaubild
+ */
+function parsePreviewImage(html: string): string {
+  const tag = /<meta\b[^>]*\bproperty=["']og:image["'][^>]*>/i.exec(html)?.[0];
+  const content = /\bcontent=(?:"([^"]*)"|'([^']*)')/i.exec(tag ?? "");
+  return parseImage(content?.[1] ?? content?.[2]);
+}
+
+/**
  * Sucht rekursiv nach einem Objekt vom Typ "Recipe".
  * @param {unknown} node Teil der JSON-LD-Daten
  * @param {number} depth Verbleibende Suchtiefe
@@ -281,6 +307,7 @@ export function parseRecipe(html: string): ImportedRecipe | null {
         fat: firstNumber(nutrition.fatContent),
       },
       steps: parseSteps(recipe.recipeInstructions).slice(0, MAX_STEPS),
+      imageLink: parseImage(recipe.image) || parsePreviewImage(html),
     };
   }
   return null;
