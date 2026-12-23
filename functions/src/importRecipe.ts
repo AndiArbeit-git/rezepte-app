@@ -1,6 +1,6 @@
 import {onCall, HttpsError} from "firebase-functions/v2/https";
 import {requireMember} from "./access";
-import {fetchPage, ImportError} from "./fetchPage";
+import {fetchImage, fetchPage, ImportError} from "./fetchPage";
 import {parseRecipe} from "./recipeParser";
 
 export const importRecipe = onCall({
@@ -20,7 +20,17 @@ export const importRecipe = onCall({
     if (!recipe) {
       throw new ImportError("Auf dieser Seite wurde kein Rezept gefunden.");
     }
-    return {...recipe, sourceUrl: url};
+    const {imageLink, ...data} = recipe;
+    let image = null;
+    if (imageLink) {
+      try {
+        image = await fetchImage(imageLink, url);
+      } catch (error) {
+        // Das Rezept ist auch ohne Foto brauchbar
+        console.warn(`Foto ${imageLink.slice(0, 300)} nicht geladen:`, error);
+      }
+    }
+    return {...data, image, sourceUrl: url};
   } catch (error) {
     if (error instanceof ImportError) {
       throw new HttpsError("failed-precondition", error.message);

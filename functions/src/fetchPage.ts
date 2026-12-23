@@ -7,7 +7,9 @@ import {createBrotliDecompress, createGunzip, createInflate} from "node:zlib";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
-const TIMEOUT_MS = 15000;
+const PAGE_TIMEOUT_MS = 12000;
+const IMAGE_TIMEOUT_MS = 8000;
+const IMAGE_TYPE = /^image\/(jpeg|png|webp|avif|gif)\b/i;
 
 /** Fehler, dessen Text direkt in der App angezeigt werden darf. */
 export class ImportError extends Error {}
@@ -91,17 +93,22 @@ export function toPageUrl(link: string, base?: URL): URL {
 /**
  * Ruft eine Adresse ab, ohne Weiterleitungen zu folgen.
  * @param {URL} url Geprüfte Adresse
+ * @param {string} accept Gewünschte Inhaltstypen
  * @param {AbortSignal} signal Zeitlimit
  * @return {Promise<IncomingMessage>} Antwort der Seite
  */
-function get(url: URL, signal: AbortSignal): Promise<IncomingMessage> {
+function get(
+  url: URL,
+  accept: string,
+  signal: AbortSignal
+): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     request(url, {
       lookup: publicLookup,
       signal,
       headers: {
         "User-Agent": "Mozilla/5.0 (compatible; Rezepte-App/1.0)",
-        "Accept": "text/html,application/xhtml+xml",
+        "Accept": accept,
         "Accept-Language": "de-DE,de;q=0.9,en;q=0.5",
         "Accept-Encoding": "gzip, deflate, br",
       },
@@ -110,11 +117,11 @@ function get(url: URL, signal: AbortSignal): Promise<IncomingMessage> {
 }
 
 /**
- * Liest den entpackten Text einer Antwort bis zur Größengrenze.
+ * Liest den entpackten Inhalt einer Antwort bis zur Größengrenze.
  * @param {IncomingMessage} response Antwort der Seite
- * @return {Promise<string>} HTML
+ * @return {Promise<Buffer>} Inhalt
  */
-async function readBody(response: IncomingMessage): Promise<string> {
+async function readBody(response: IncomingMessage): Promise<Buffer> {
   const decoders: Record<string, () => NodeJS.ReadWriteStream> = {
     gzip: createGunzip,
     deflate: createInflate,
@@ -132,36 +139,32 @@ async function readBody(response: IncomingMessage): Promise<string> {
   try {
     for await (const chunk of body) {
       size += chunk.length;
-      if (size > MAX_BYTES) throw new ImportError("Die Seite ist zu groß.");
+      if (size > MAX_BYTES) throw new ImportError("Der Inhalt ist zu groß.");
       chunks.push(chunk);
     }
   } finally {
     response.destroy();
   }
-
-  const type = response.headers["content-type"] ?? "";
-  const charset = /charset="?([\w-]+)/i.exec(type)?.[1] ?? "utf-8";
-  const bytes = Buffer.concat(chunks);
-  try {
-    return new TextDecoder(charset).decode(bytes);
-  } catch {
-    return bytes.toString("utf8");
-  }
+  return Buffer.concat(chunks);
 }
 
 /**
- * Lädt eine öffentliche Webseite.
- * @param {string} link Link zur Rezeptseite
- * @return {Promise<object>} HTML und Adresse nach allen Weiterleitungen
+ * Lädt eine öffentliche Adresse und folgt Weiterleitungen.
+ * @param {URL} start Geprüfte Adresse
+ * @param {string} accept Gewünschte Inhaltstypen
+ * @param {number} timeoutMs Zeitlimit für alle Abrufe zusammen
+ * @return {Promise<object>} Inhalt, Inhaltstyp und endgültige Adresse
  */
-export async function fetchPage(
-  link: string
-): Promise<{html: string; url: string}> {
-  let url = toPageUrl(link);
-  const signal = AbortSignal.timeout(TIMEOUT_MS);
+async function download(
+  start: URL,
+  accept: string,
+  timeoutMs: number
+): Promise<{body: Buffer; type: string; url: string}> {
+  let url = start;
+  const signal = AbortSignal.timeout(timeoutMs);
   try {
     for (let i = 0; i <= MAX_REDIRECTS; i++) {
-      const response = await get(url, signal);
+      const response = await get(url, accept, signal);
       const status = response.statusCode ?? 0;
       const location = response.headers.location;
 
@@ -176,7 +179,8 @@ export async function fetchPage(
           "Unter diesem Link gibt es keine Seite." :
           `${url.hostname} hat den Abruf abgelehnt (HTTP ${status}).`);
       }
-      return {html: await readBody(response), url: url.href};
+      const type = response.headers["content-type"] ?? "";
+      return {body: await readBody(response), type, url: url.href};
     }
     throw new ImportError("Der Link leitet zu oft weiter.");
   } catch (error) {
@@ -186,4 +190,43 @@ export async function fetchPage(
       `${url.hostname} antwortet nicht.` :
       `${url.hostname} ist nicht erreichbar.`);
   }
+}
+
+/**
+ * Lädt eine öffentliche Webseite.
+ * @param {string} link Link zur Rezeptseite
+ * @return {Promise<object>} HTML und Adresse nach allen Weiterleitungen
+ */
+export async function fetchPage(
+  link: string
+): Promise<{html: string; url: string}> {
+  const {body, type, url} = await download(
+    toPageUrl(link), "text/html,application/xhtml+xml", PAGE_TIMEOUT_MS
+  );
+  const charset = /charset="?([\w-]+)/i.exec(type)?.[1] ?? "utf-8";
+  try {
+    return {html: new TextDecoder(charset).decode(body), url};
+  } catch {
+    return {html: body.toString("utf8"), url};
+  }
+}
+
+/**
+ * Lädt ein Foto. Die App verkleinert es vor dem Speichern.
+ * @param {string} link Link aus den Rezeptdaten, auch relativ
+ * @param {string} pageUrl Adresse der Rezeptseite
+ * @return {Promise<object>} Inhaltstyp und Bilddaten in Base64
+ */
+export async function fetchImage(
+  link: string,
+  pageUrl: string
+): Promise<{type: string; data: string}> {
+  const {body, type} = await download(
+    toPageUrl(link, new URL(pageUrl)),
+    "image/jpeg,image/png,image/webp",
+    IMAGE_TIMEOUT_MS
+  );
+  const imageType = IMAGE_TYPE.exec(type)?.[0];
+  if (!imageType) throw new ImportError("Das ist kein unterstütztes Bild.");
+  return {type: imageType.toLowerCase(), data: body.toString("base64")};
 }

@@ -1257,6 +1257,18 @@ function setImportedRecipe(recipe) {
   document.getElementById("import-servings-row").classList.toggle("hidden", !servings);
 }
 
+// Bereitet das Foto der Rezeptseite wie ein selbst ausgewähltes vor. Hochgeladen wird es erst beim Speichern.
+async function readImportedImage(image) {
+  if (!image) return null;
+  try {
+    const response = await fetch(`data:${image.type};base64,${image.data}`);
+    return await shrinkImage(await response.blob());
+  } catch (err) {
+    console.error("Foto der Rezeptseite nicht lesbar:", err);
+    return null;
+  }
+}
+
 document.getElementById("import-form").onsubmit = async (e) => {
   e.preventDefault();
   const input = document.getElementById("import-url");
@@ -1265,13 +1277,15 @@ document.getElementById("import-form").onsubmit = async (e) => {
   const text = input.value.trim();
   const url = text.match(/https?:\/\/\S+/i)?.[0] || (/^[^\s/]+\.[^\s]+$/.test(text) ? `https://${text}` : "");
   if (!url) return alert("Bitte füge einen Link zu einem Rezept ein!");
-  const hasInput = document.getElementById("title").value || ingredients.length > 0 || recipeSteps.length > 0;
+  const hasInput = document.getElementById("title").value || ingredients.length > 0 || recipeSteps.length > 0 || newImage;
   if (hasInput && !confirm("Der Import ersetzt deine bisherigen Eingaben. Fortfahren?")) return;
+  const session = formSession;
   try {
     btn.disabled = true;
     btn.textContent = "Lade...";
     const { data } = await httpsCallable(functions, "importRecipe")({ url });
-    if (editingRecipeId) return; // Inzwischen wurde ein anderes Rezept zum Bearbeiten geöffnet
+    const image = await readImportedImage(data.image);
+    if (session !== formSession) return; // Inzwischen zeigt das Formular ein anderes Rezept
     document.getElementById("title").value = data.name;
     ["calories", "protein", "carbs", "fat"].forEach(field => {
       document.getElementById(field).value = data.nutrition[field] || "";
@@ -1281,6 +1295,10 @@ document.getElementById("import-form").onsubmit = async (e) => {
     renderIngredients();
     renderSteps();
     setImportedRecipe({ sourceUrl: data.sourceUrl, servings: data.servings });
+    setFormImage(null);
+    newImage = image;
+    renderImage();
+    if (!image) document.getElementById("image-status").textContent = "Kein Foto übernommen. Du kannst selbst eins auswählen.";
     input.value = "";
     showToast("Rezept geladen. Bitte prüfen und speichern!");
   } catch (err) {
