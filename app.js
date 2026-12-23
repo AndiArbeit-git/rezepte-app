@@ -1219,6 +1219,7 @@ document.getElementById("image-file").onchange = async (e) => {
 document.getElementById("image-remove").onclick = () => {
   if (newImage) newImage = null; // Zuerst nur die neue Auswahl verwerfen
   else savedImage = null;
+  document.getElementById("image-status").textContent = "";
   renderImage();
 };
 
@@ -1269,6 +1270,20 @@ async function readImportedImage(image) {
   }
 }
 
+// Manche Seiten geben ihr Foto nur Browsern. Dann zeigt die App es direkt von dort an.
+async function checkLinkedImage(url) {
+  if (!safeUrl({ url })) return null;
+  const img = new Image();
+  img.src = url;
+  try {
+    await img.decode();
+    return { url };
+  } catch (err) {
+    console.error("Foto der Rezeptseite nicht erreichbar:", err);
+    return null;
+  }
+}
+
 document.getElementById("import-form").onsubmit = async (e) => {
   e.preventDefault();
   const input = document.getElementById("import-url");
@@ -1277,7 +1292,7 @@ document.getElementById("import-form").onsubmit = async (e) => {
   const text = input.value.trim();
   const url = text.match(/https?:\/\/\S+/i)?.[0] || (/^[^\s/]+\.[^\s]+$/.test(text) ? `https://${text}` : "");
   if (!url) return alert("Bitte füge einen Link zu einem Rezept ein!");
-  const hasInput = document.getElementById("title").value || ingredients.length > 0 || recipeSteps.length > 0 || newImage;
+  const hasInput = document.getElementById("title").value || ingredients.length > 0 || recipeSteps.length > 0 || newImage || savedImage;
   if (hasInput && !confirm("Der Import ersetzt deine bisherigen Eingaben. Fortfahren?")) return;
   const session = formSession;
   try {
@@ -1285,6 +1300,7 @@ document.getElementById("import-form").onsubmit = async (e) => {
     btn.textContent = "Lade...";
     const { data } = await httpsCallable(functions, "importRecipe")({ url });
     const image = await readImportedImage(data.image);
+    const linkedImage = image ? null : await checkLinkedImage(data.imageUrl);
     if (session !== formSession) return; // Inzwischen zeigt das Formular ein anderes Rezept
     document.getElementById("title").value = data.name;
     ["calories", "protein", "carbs", "fat"].forEach(field => {
@@ -1295,10 +1311,17 @@ document.getElementById("import-form").onsubmit = async (e) => {
     renderIngredients();
     renderSteps();
     setImportedRecipe({ sourceUrl: data.sourceUrl, servings: data.servings });
-    setFormImage(null);
+    setFormImage(linkedImage);
     newImage = image;
     renderImage();
-    if (!image) document.getElementById("image-status").textContent = "Kein Foto übernommen. Du kannst selbst eins auswählen.";
+    if (!image) {
+      document.getElementById("image-status").textContent = [
+        data.imageError,
+        linkedImage
+          ? "Das Foto wird direkt von der Rezeptseite angezeigt und nicht in deiner App gespeichert."
+          : "Kein Foto übernommen. Du kannst selbst eins auswählen."
+      ].filter(Boolean).join(" ");
+    }
     input.value = "";
     showToast("Rezept geladen. Bitte prüfen und speichern!");
   } catch (err) {

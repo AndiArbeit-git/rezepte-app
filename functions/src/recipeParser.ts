@@ -221,16 +221,41 @@ function parseSteps(value: unknown): string[] {
 }
 
 /**
+ * Sucht den Link eines Fotos, auf das nur per "@id" verwiesen wird. So bindet
+ * zum Beispiel Chefkoch das Foto ein.
+ * @param {unknown} node Teil der JSON-LD-Daten
+ * @param {unknown} id Gesuchte "@id"
+ * @param {number} depth Verbleibende Suchtiefe
+ * @return {string} Link, leer ohne Treffer
+ */
+function findImageById(node: unknown, id: unknown, depth = 6): string {
+  if (!node || typeof node !== "object" || depth === 0) return "";
+  if ((node as JsonObject)["@id"] === id) {
+    const link = parseImage(node);
+    if (link) return link;
+  }
+  for (const child of Object.values(node)) {
+    const link = findImageById(child, id, depth - 1);
+    if (link) return link;
+  }
+  return "";
+}
+
+/**
  * Liest den Link zum ersten Foto.
  * @param {unknown} value Text, ImageObject oder eine Liste davon
+ * @param {unknown} data Alle JSON-LD-Daten, um Verweise aufzulösen
  * @return {string} Link, leer ohne Foto
  */
-function parseImage(value: unknown): string {
+function parseImage(value: unknown, data?: unknown): string {
   if (typeof value === "string") return decodeHTML(value).trim();
-  if (Array.isArray(value)) return value.map(parseImage).find(Boolean) ?? "";
+  if (Array.isArray(value)) {
+    return value.map((image) => parseImage(image, data)).find(Boolean) ?? "";
+  }
   if (!value || typeof value !== "object") return "";
   const image = value as JsonObject;
-  return parseImage(image.url ?? image.contentUrl);
+  return parseImage(image.url ?? image.contentUrl) ||
+    (image["@id"] ? findImageById(data, image["@id"]) : "");
 }
 
 /**
@@ -307,7 +332,7 @@ export function parseRecipe(html: string): ImportedRecipe | null {
         fat: firstNumber(nutrition.fatContent),
       },
       steps: parseSteps(recipe.recipeInstructions).slice(0, MAX_STEPS),
-      imageLink: parseImage(recipe.image) || parsePreviewImage(html),
+      imageLink: parseImage(recipe.image, data) || parsePreviewImage(html),
     };
   }
   return null;

@@ -213,18 +213,14 @@ export async function fetchPage(
 
 /**
  * Lädt ein Foto. Die App verkleinert es vor dem Speichern.
- * @param {string} link Link aus den Rezeptdaten, auch relativ
- * @param {string} pageUrl Adresse der Rezeptseite
+ * @param {string} link Link zum Foto
  * @return {Promise<object>} Inhaltstyp und Bilddaten in Base64
  */
 export async function fetchImage(
-  link: string,
-  pageUrl: string
+  link: string
 ): Promise<{type: string; data: string}> {
   const {body, type} = await download(
-    toPageUrl(link, new URL(pageUrl)),
-    "image/jpeg,image/png,image/webp",
-    IMAGE_TIMEOUT_MS
+    toPageUrl(link), "image/jpeg,image/png,image/webp", IMAGE_TIMEOUT_MS
   );
   const imageType = IMAGE_TYPE.exec(type)?.[0];
   if (!imageType) throw new ImportError("Das ist kein unterstütztes Bild.");
