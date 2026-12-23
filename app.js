@@ -915,7 +915,6 @@ let ingredients = [];
 let recipeSteps = [];
 let allRecipes = [];
 let currentPlan = {};
-let searchQuery = "";
 let currentShoppingList = [];
 const checkedItems = new Set(); // Abgehakte Zutaten werden nicht an Bring! gesendet
 let editingRecipeId = null;
@@ -1075,11 +1074,6 @@ function showToast(message) {
     toast.classList.add("translate-y-20", "opacity-0");
   }, 3000);
 }
-
-document.getElementById("search").addEventListener("input", (e) => {
-  searchQuery = e.target.value.toLowerCase().trim();
-  renderRecipesList();
-});
 
 // ZUTATEN VERWALTEN
 const roundAmount = (amount) => Math.round(amount * 100) / 100;
@@ -1556,19 +1550,147 @@ document.getElementById("import-images").onchange = async (e) => {
 
 // Aus "2023-06.pdf, Seite 10" wird "Heft 6/2023, Seite 10 im Scan". Die Seite
 // zählt im PDF, die im Heft gedruckte Seitenzahl weicht davon ab.
-function sourceText(recipe) {
+function readSource(recipe) {
   const [, file, page] = /^(.+)\.pdf, Seite (\d+)$/.exec(recipe.source || "") || [];
-  if (!file) return recipe.source ? `Quelle: ${recipe.source}` : "";
+  if (!file) return null;
   const [, year, issue] = /^(\d{4})-(\d{2})$/.exec(file) || [];
-  return `Quelle: ${year ? `Heft ${Number(issue)}/${year}` : `Scan „${file}“`}, Seite ${page}${year ? " im Scan" : ""}`;
+  return { file, page, isIssue: Boolean(year), label: year ? `Heft ${Number(issue)}/${year}` : `Scan „${file}“` };
 }
+
+function sourceText(recipe) {
+  const source = readSource(recipe);
+  if (!source) return recipe.source ? `Quelle: ${recipe.source}` : "";
+  return `Quelle: ${source.label}, Seite ${source.page}${source.isIssue ? " im Scan" : ""}`;
+}
+
+// SUCHE UND FILTER
+// Durchsucht nur die schon geladenen Rezepte und kostet keine Firestore-Zugriffe.
+const searchInput = document.getElementById("search");
+const timeFilter = document.getElementById("filter-time");
+const extraFilter = document.getElementById("filter-extra");
+const issueFilter = document.getElementById("filter-issue");
+
+// Klein, ohne Umlaute und Akzente, wie normalize() in functions/src/recipeSearch.ts
+const normalizeText = (text) => String(text || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss");
+
+// Suchwörter, die sonst zu viel oder zu wenig träfen: "Lauch" steckt auch in
+// "Knoblauch", "Kuchen" ohne Umlaute auch in "küchenfertig".
+const SPECIAL_TERMS = [
+  [/^ei(er)?$/, /\bei\b|(\b|wachtel|huhner|senf|spiegel|ruhr)eier\b|\beigelb/],
+  [/^lauch$/, /\blauch|fruhlingslauch/],
+  [/^nuss(e)?$/, /(\b|wal|hasel|erd|pekan|para|macadamia)nuss/],
+  [/^wein$/, /\bwein\b|(rot|weiss|port|reis)wein\b/],
+  [/^apfel$/, /\bapfel(?!essig)/],
+  [/^reis$/, /\breis(?!essig|wein|sirup)|reis\b/],
+  [/^kuchen$/, /kuchen(?!fertig)/],
+  [/^kurbis(se)?$/, /kurbis(?!kern)/],
+  [/^paprika$/, /paprika(?!pulver)/],
+  [/^butter$/, /butter(?!nuss)/]
+];
+
+// Macht aus einem Suchwort ein Muster für Text aus normalizeText()
+function termPattern(term) {
+  const special = SPECIAL_TERMS.find(([word]) => word.test(term));
+  if (special) return special[1];
+  // Kurze Wörter nur am Wortrand, sonst träfe "Reis" auch "Preiselbeeren"
+  if (term.length < 5) return new RegExp(`\\b${term}|${term}\\b`);
+  // Einzahl und Mehrzahl gleich behandeln: Tomaten/Tomate
+  const stem = term.replace(/(en|n|e|s)$/, "");
+  return new RegExp(stem.length < 5 ? `${term}|${stem}(en|n|e|s)?\\b` : stem);
+}
+
+// Suchwörter bestehen nur aus Buchstaben, Ziffern und Bindestrichen
+const searchPatterns = (text) => normalizeText(text)
+  .split(/[^\p{L}\p{N}-]+/u)
+  .map(term => term.replace(/^-+|-+$/g, ""))
+  .filter(term => term && !["mit", "und"].includes(term))
+  .map(termPattern);
+
+// Liest Angaben wie "30 Minuten plus Kühlzeit" oder "1:15 Stunden", null ohne lesbare Zeit
+function readTime(recipe) {
+  const text = normalizeText(recipe.time);
+  const match = text.match(/(\d+)(?::(\d+))?\s*([¼½¾])?\s*(mi|st|h\b)/);
+  if (!match) return null;
+  const fraction = { "¼": 15, "½": 30, "¾": 45 }[match[3]] || 0;
+  return {
+    minutes: match[4] === "mi" ? Number(match[1]) : Number(match[1]) * 60 + Number(match[2] || 0) + fraction,
+    extra: /\+|\bpl?us|zeit/.test(text) // Zusätzliche Zeit unbekannter Länge
+  };
+}
+
+const issueKey = (recipe) => {
+  const source = readSource(recipe);
+  if (source) return `pdf:${source.file}`;
+  return recipe.sourceUrl ? "link" : "other";
+};
+
+// Bietet nur Hefte an, zu denen es Rezepte gibt, das neueste zuerst
+function renderIssueFilter() {
+  const groups = new Map();
+  allRecipes.forEach(recipe => {
+    const key = issueKey(recipe);
+    if (!groups.has(key)) groups.set(key, { key, source: readSource(recipe) });
+  });
+  const rank = ({ key, source }) => source ? (source.isIssue ? 0 : 1) : key === "link" ? 2 : 3;
+  const selected = issueFilter.value;
+  issueFilter.innerHTML = '<option value="">Alle</option>';
+  [...groups.values()]
+    .sort((a, b) => rank(a) - rank(b) || (a.key < b.key ? 1 : -1))
+    .forEach(({ key, source }) => {
+      const label = source ? source.label : key === "link" ? "Per Link importiert" : "Ohne Heft";
+      issueFilter.add(new Option(label, key));
+    });
+  issueFilter.value = groups.has(selected) ? selected : "";
+}
+
+function filterRecipes() {
+  const patterns = searchPatterns(searchInput.value);
+  const maxMinutes = Number(timeFilter.value);
+  const matches = allRecipes.filter(recipe => {
+    if (issueFilter.value && issueKey(recipe) !== issueFilter.value) return false;
+    if (patterns.length === 0) return true;
+    const text = normalizeText([recipe.name || recipe.title, ...(recipe.ingredients || []).map(ing => ing.name)].join(" | "));
+    return patterns.every(pattern => pattern.test(text));
+  });
+  if (!maxMinutes) return { recipes: matches, withoutTime: 0 };
+  return {
+    recipes: matches.filter(recipe => {
+      const time = readTime(recipe);
+      return time && time.minutes <= maxMinutes && (extraFilter.checked || !time.extra);
+    }),
+    withoutTime: matches.filter(recipe => !readTime(recipe)).length
+  };
+}
+
+function applyFilters() {
+  renderRecipesList();
+  document.getElementById("recipes-display").scrollTop = 0;
+}
+
+searchInput.oninput = applyFilters;
+[timeFilter, extraFilter, issueFilter].forEach(input => { input.onchange = applyFilters; });
+document.getElementById("filter-reset").onclick = () => {
+  searchInput.value = "";
+  timeFilter.value = "";
+  extraFilter.checked = false;
+  issueFilter.value = "";
+  applyFilters();
+};
 
 // REZEPT-LISTE RENDERN
 function renderRecipesList() {
   const displayDiv = document.getElementById("recipes-display");
   displayDiv.innerHTML = "";
-  const filtered = allRecipes.filter(r => (r.name || r.title || "Unbenanntes Rezept").toLowerCase().includes(searchQuery));
-  
+  const { recipes: filtered, withoutTime } = filterRecipes();
+  const isFiltered = Boolean(searchInput.value.trim() || timeFilter.value || issueFilter.value);
+  const total = `${allRecipes.length} ${allRecipes.length === 1 ? "Rezept" : "Rezepte"}`;
+  document.getElementById("recipes-count").textContent = [
+    isFiltered ? `${filtered.length} von ${allRecipes.length} Rezepten` : total,
+    withoutTime > 0 && `${withoutTime} ohne Zeitangabe ausgeblendet`
+  ].filter(Boolean).join(", ");
+  document.getElementById("filter-reset").classList.toggle("hidden", !isFiltered);
+  document.getElementById("filter-extra-row").classList.toggle("hidden", !timeFilter.value);
+
   if (filtered.length === 0) {
     displayDiv.innerHTML = `<p class="text-gray-400 text-sm italic">Keine Rezepte gefunden.</p>`;
     return;
@@ -1588,6 +1710,12 @@ function renderRecipesList() {
       img.alt = "";
       img.className = "w-full h-40 object-cover rounded-lg mb-2 bg-gray-200";
       card.appendChild(img);
+    }
+    if (recipe.time) {
+      const time = document.createElement("p");
+      time.className = "text-[11px] text-gray-500 mb-1";
+      time.textContent = `⏱ ${recipe.time}`;
+      card.appendChild(time);
     }
     if (recipe.servings) {
       const servings = document.createElement("p");
@@ -1660,7 +1788,7 @@ function showRecipeDetails(recipe) {
   if (imageUrl(recipe)) img.src = imageUrl(recipe);
   img.classList.toggle("hidden", !imageUrl(recipe));
   const n = recipe.nutrition || {};
-  document.getElementById("detail-nutrition").textContent = `${n.calories ? n.calories + ' kcal | ' : ''}${n.protein ? 'E: ' + n.protein + 'g | ' : ''}${n.carbs ? 'KH: ' + n.carbs + 'g | ' : ''}${n.fat ? 'F: ' + n.fat + 'g' : ''}`;
+  document.getElementById("detail-nutrition").textContent = `${recipe.time ? '⏱ ' + recipe.time + ' | ' : ''}${n.calories ? n.calories + ' kcal | ' : ''}${n.protein ? 'E: ' + n.protein + 'g | ' : ''}${n.carbs ? 'KH: ' + n.carbs + 'g | ' : ''}${n.fat ? 'F: ' + n.fat + 'g' : ''}`;
   
   document.getElementById("detail-source").textContent = sourceText(recipe);
   const pageUrl = safeUrl(recipe.pageImage);
@@ -1892,6 +2020,7 @@ function showRecipes() {
   allRecipes = remainingRecipes()
     .filter(r => r.createdAt !== undefined)
     .sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1));
+  renderIssueFilter();
   renderRecipesList();
   days.forEach(day => {
     const select = document.getElementById(`select-${day.toLowerCase()}`);
