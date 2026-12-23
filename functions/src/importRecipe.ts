@@ -1,6 +1,6 @@
 import {onCall, HttpsError} from "firebase-functions/v2/https";
 import {requireMember} from "./access";
-import {fetchImage, fetchPage, ImportError} from "./fetchPage";
+import {fetchImage, fetchPage, ImportError, toPageUrl} from "./fetchPage";
 import {parseRecipe} from "./recipeParser";
 
 export const importRecipe = onCall({
@@ -22,15 +22,20 @@ export const importRecipe = onCall({
     }
     const {imageLink, ...data} = recipe;
     let image = null;
+    let imageUrl = "";
+    let imageError = "";
     if (imageLink) {
       try {
-        image = await fetchImage(imageLink, url);
+        imageUrl = toPageUrl(imageLink, new URL(url)).href;
+        image = await fetchImage(imageUrl);
       } catch (error) {
-        // Das Rezept ist auch ohne Foto brauchbar
+        // Das Rezept ist auch ohne Foto brauchbar. Mit imageUrl kann die App
+        // es direkt von der Rezeptseite anzeigen.
         console.warn(`Foto ${imageLink.slice(0, 300)} nicht geladen:`, error);
+        if (error instanceof ImportError) imageError = error.message;
       }
     }
-    return {...data, image, sourceUrl: url};
+    return {...data, image, imageUrl, imageError, sourceUrl: url};
   } catch (error) {
     if (error instanceof ImportError) {
       throw new HttpsError("failed-precondition", error.message);
