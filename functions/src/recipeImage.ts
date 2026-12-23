@@ -2,6 +2,7 @@ import {randomUUID} from "node:crypto";
 import {onCall, HttpsError} from "firebase-functions/v2/https";
 import {getFirestore} from "firebase-admin/firestore";
 import {getStorage} from "firebase-admin/storage";
+import {requireMember} from "./access";
 
 const BUCKET = "rezepte-app-62b99.firebasestorage.app";
 // Die App verkleinert Fotos vorher auf wenige hundert KB.
@@ -13,12 +14,7 @@ const IMAGE_PATH = /^recipe-images\/[0-9a-f-]{36}\.jpg$/;
 // die Adresse mit Token, die Firebase auch bei gesperrten Regeln ausliefert.
 
 export const uploadRecipeImage = onCall({maxInstances: 5}, async (request) => {
-  if (!request.auth) {
-    throw new HttpsError(
-      "unauthenticated",
-      "Der Nutzer muss angemeldet sein."
-    );
-  }
+  await requireMember(request);
 
   const image = request.data?.image;
   if (typeof image !== "string" || image.length > MAX_BYTES * 4 / 3 + 4) {
@@ -57,12 +53,7 @@ export const uploadRecipeImage = onCall({maxInstances: 5}, async (request) => {
 });
 
 export const deleteRecipeImage = onCall({maxInstances: 5}, async (request) => {
-  if (!request.auth) {
-    throw new HttpsError(
-      "unauthenticated",
-      "Der Nutzer muss angemeldet sein."
-    );
-  }
+  await requireMember(request);
 
   const path = request.data?.path;
   if (typeof path !== "string" || !IMAGE_PATH.test(path)) {

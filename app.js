@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
 import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, doc, setDoc, getDoc, getDocsFromServer, deleteDoc, updateDoc, deleteField, writeBatch } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
-import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-functions.js";
 
 // Der Rest deines Codes bleibt absolut identisch!
@@ -927,15 +927,86 @@ let formSession = 0; // Zählt hoch, sobald das Formular ein anderes Rezept zeig
 let userLists = [];
 const days = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
 
-onAuthStateChanged(auth, async (user) => {
-  if (!user) {
-    try {
-      await signInAnonymously(auth);
-    } catch (e) { console.error("Fehler bei Auto-Anmeldung:", e); }
-  } else {
-    loadSettings();
+// ANMELDUNG
+// Rezepte und Wochenplan werden erst geladen, wenn das Konto freigeschaltet ist.
+const loginButtons = ["btn-login", "btn-login-retry", "btn-login-switch"].map(id => document.getElementById(id));
+let anonymousToken = null; // Frühere anonyme Anmeldung dieses Geräts, deren Einstellungen umziehen
+
+function showLogin(message, buttons = []) {
+  stopData();
+  switchView("login");
+  document.getElementById("menu-btn").classList.add("hidden");
+  document.getElementById("login-status").textContent = message;
+  loginButtons.forEach(btn => btn.classList.toggle("hidden", !buttons.includes(btn.id)));
+}
+
+async function openApp(user) {
+  let isOwner;
+  showLogin("Anmeldung wird geprüft...");
+  try {
+    const token = await anonymousToken;
+    // Der Eintrag fehlt beim ersten Mal. Dann prüft die Funktion das Konto und legt ihn an.
+    const member = await getDoc(doc(db, "members", user.uid)).catch(() => null);
+    isOwner = member?.data()?.owner;
+    if (token || !member?.exists()) {
+      const { data } = await httpsCallable(functions, "claimAccess")({ anonymousToken: token });
+      isOwner = data.owner;
+    }
+    anonymousToken = null;
+  } catch (err) {
+    console.error(err);
+    if (auth.currentUser !== user) return;
+    const denied = err.code === "functions/permission-denied";
+    showLogin(denied ? err.message : "Die Anmeldung konnte nicht geprüft werden. Prüfe deine Internetverbindung und versuche es noch einmal.",
+      denied ? ["btn-login-switch"] : ["btn-login-retry", "btn-login-switch"]);
+    return;
   }
+  if (auth.currentUser !== user) return;
+  document.getElementById("settings-account").textContent = user.email;
+  document.getElementById("menu-btn").classList.remove("hidden");
+  switchView("create");
+  startData();
+  loadSettings();
+  document.getElementById("invites-box").classList.toggle("hidden", !isOwner);
+  if (isOwner) updateInvites();
+}
+
+onAuthStateChanged(auth, (user) => {
+  if (user && !user.isAnonymous) openApp(user);
+  else showLogin("Melde dich an, um deine Rezepte zu sehen.", ["btn-login"]);
 });
+
+document.getElementById("btn-login").onclick = async () => {
+  const btn = document.getElementById("btn-login");
+  btn.disabled = true;
+  // Nicht auf das Token warten, sonst blockiert der Browser das Anmeldefenster
+  if (auth.currentUser?.isAnonymous) anonymousToken = auth.currentUser.getIdToken().catch(() => null);
+  try {
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+    await signInWithPopup(auth, provider);
+  } catch (err) {
+    console.error(err);
+    const messages = {
+      "auth/popup-closed-by-user": "Die Anmeldung wurde abgebrochen.",
+      "auth/cancelled-popup-request": "Die Anmeldung wurde abgebrochen.",
+      "auth/popup-blocked": "Dein Browser hat das Anmeldefenster blockiert. Erlaube Pop-ups für diese Seite und versuche es noch einmal.",
+      "auth/operation-not-allowed": "Die Google-Anmeldung ist in Firebase noch nicht eingeschaltet."
+    };
+    showLogin(messages[err.code] || "Die Anmeldung hat nicht geklappt. Bitte versuche es noch einmal.", ["btn-login"]);
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+async function logout() {
+  await signOut(auth);
+  location.reload(); // Räumt alles weg, was noch von diesem Konto angezeigt wird
+}
+
+document.getElementById("btn-login-retry").onclick = () => openApp(auth.currentUser);
+document.getElementById("btn-login-switch").onclick = logout;
+document.getElementById("nav-logout").onclick = logout;
 
 // Einmaliger Auto-Import beim Start der App
 async function runBulkImport() {
@@ -961,6 +1032,7 @@ async function runBulkImport() {
 // Multi-Screen Navigation
 const dropdownMenu = document.getElementById("dropdown-menu");
 const views = {
+  login: document.getElementById("view-login"),
   create: document.getElementById("view-create"),
   recipes: document.getElementById("view-recipes"),
   plan: document.getElementById("view-weekly-plan"),
@@ -1708,26 +1780,36 @@ function renderWeeklyPlanUI() {
   }
 }
 
-const q = query(collection(db, "recipes"), orderBy("createdAt", "desc"));
-onSnapshot(q, (snapshot) => {
-  allRecipes = [];
-  snapshot.forEach(doc => allRecipes.push({ id: doc.id, ...doc.data() }));
-  renderRecipesList();
-  days.forEach(day => {
-    const select = document.getElementById(`select-${day.toLowerCase()}`);
-    if (!select) return;
-    const currentVal = select.value;
-    select.innerHTML = '<option value="">+ Rezept</option>';
-    allRecipes.forEach(r => select.add(new Option(r.name || r.title, r.id)));
-    select.value = currentVal;
-  });
-  renderWeeklyPlanUI();
-});
+let stopData = () => {};
 
-onSnapshot(doc(db, "weeklyPlan", "current"), (docSnap) => {
-  currentPlan = docSnap.exists() ? docSnap.data() : {};
-  renderWeeklyPlanUI();
-});
+function onDataError(err) {
+  console.error(err);
+  showLogin("Deine Rezepte konnten nicht geladen werden.", ["btn-login-retry", "btn-login-switch"]);
+}
+
+function startData() {
+  const q = query(collection(db, "recipes"), orderBy("createdAt", "desc"));
+  const stopRecipes = onSnapshot(q, (snapshot) => {
+    allRecipes = [];
+    snapshot.forEach(doc => allRecipes.push({ id: doc.id, ...doc.data() }));
+    renderRecipesList();
+    days.forEach(day => {
+      const select = document.getElementById(`select-${day.toLowerCase()}`);
+      if (!select) return;
+      const currentVal = select.value;
+      select.innerHTML = '<option value="">+ Rezept</option>';
+      allRecipes.forEach(r => select.add(new Option(r.name || r.title, r.id)));
+      select.value = currentVal;
+    });
+    renderWeeklyPlanUI();
+  }, onDataError);
+
+  const stopPlan = onSnapshot(doc(db, "weeklyPlan", "current"), (docSnap) => {
+    currentPlan = docSnap.exists() ? docSnap.data() : {};
+    renderWeeklyPlanUI();
+  }, onDataError);
+  stopData = () => { stopRecipes(); stopPlan(); };
+}
 
 async function deleteRecipe(recipe) {
   if (confirm("Rezept wirklich löschen?")) {
@@ -1761,16 +1843,21 @@ function editRecipe(recipe) {
   switchView("create");
 }
 
-// Auswahl der Bring!-Liste, die zuletzt gewählte bleibt auf dem Gerät gemerkt
+// Auswahl der Bring!-Liste, die zuletzt gewählte bleibt im Konto gemerkt
 const bringListSelect = document.getElementById("bring-list-select");
-bringListSelect.onchange = () => localStorage.setItem("bringListId", bringListSelect.value);
+let bringListId = "";
+bringListSelect.onchange = async () => {
+  bringListId = bringListSelect.value;
+  try {
+    await setDoc(doc(db, "users", auth.currentUser.uid), { bringListId }, { merge: true });
+  } catch (err) { console.error(err); }
+};
 
 function renderBringListSelect() {
   const lists = userLists.filter(list => list.uuid);
   bringListSelect.innerHTML = "";
   lists.forEach(list => bringListSelect.add(new Option(list.name || list.uuid, list.uuid)));
-  const lastUsed = localStorage.getItem("bringListId");
-  if (lists.some(list => list.uuid === lastUsed)) bringListSelect.value = lastUsed;
+  if (lists.some(list => list.uuid === bringListId)) bringListSelect.value = bringListId;
   document.getElementById("bring-list-row").classList.toggle("hidden", lists.length === 0);
 }
 
@@ -1987,19 +2074,36 @@ function showSettingsStatus(message, isError = false) {
   status.classList.toggle("text-emerald-700", !isError);
 }
 
+let savedBringEmail = "";
+
+function setSavedBringEmail(email) {
+  savedBringEmail = email;
+  document.getElementById("settings-password").placeholder = email ? "Gespeichert, nur zum Ändern ausfüllen" : "";
+}
+
 async function saveSettings() {
   const btn = document.getElementById("btn-save-settings");
   if (btn.disabled) return;
+  const passwordInput = document.getElementById("settings-password");
   const bringEmail = document.getElementById("settings-email").value.trim();
-  const bringPassword = document.getElementById("settings-password").value;
-  if (!bringEmail !== !bringPassword) {
+  const bringPassword = passwordInput.value;
+  // Das gespeicherte Passwort kommt nie in den Browser, leer heißt also unverändert
+  const unchanged = bringEmail && bringEmail === savedBringEmail && !bringPassword;
+  if (!unchanged && !bringEmail !== !bringPassword) {
     showSettingsStatus("Bitte trag E-Mail und Passwort deines Bring!-Kontos ein.", true);
     return;
   }
   try {
     btn.disabled = true;
     showSettingsStatus("Speichere Zugangsdaten...");
-    await setDoc(doc(db, "users", auth.currentUser.uid), { bringEmail, bringPassword }, { merge: true });
+    if (!unchanged) {
+      await httpsCallable(functions, "saveBringAccount")({ email: bringEmail, password: bringPassword });
+      setSavedBringEmail(bringEmail);
+      passwordInput.value = "";
+      userLists = [];
+      renderSettingsLists();
+      renderBringListSelect();
+    }
     if (bringEmail) await refreshBringLists();
     else showSettingsStatus("Gespeichert. Es sind keine Bring!-Zugangsdaten hinterlegt.");
   } catch (err) {
@@ -2013,7 +2117,7 @@ async function saveSettings() {
 document.getElementById("btn-save-settings").onclick = saveSettings;
 // Listen auch ohne Klick abrufen, sobald das Passwort eingetragen ist
 document.getElementById("settings-password").onchange = () => {
-  if (document.getElementById("settings-email").value.trim()) saveSettings();
+  if (document.getElementById("settings-email").value.trim() && document.getElementById("settings-password").value) saveSettings();
 };
 
 // Holt die Einkaufslisten aus dem Bring!-Konto und merkt sie im Profil
@@ -2048,17 +2152,59 @@ async function loadSettings() {
     if (docSnap.exists()) {
       const data = docSnap.data();
       document.getElementById("settings-email").value = data.bringEmail || "";
-      document.getElementById("settings-password").value = data.bringPassword || "";
+      setSavedBringEmail(data.bringEmail || "");
+      bringListId = data.bringListId || localStorage.getItem("bringListId") || ""; // Früher nur auf dem Gerät gemerkt
       userLists = data.bringLists || [];
       renderSettingsLists();
       renderBringListSelect();
-      if (userLists.length === 0 && data.bringEmail && data.bringPassword) await refreshBringLists();
+      if (userLists.length === 0 && data.bringEmail) await refreshBringLists();
     }
   } catch (err) {
     console.error(err);
     showSettingsStatus(`Fehler: ${err.message}`, true);
   }
 }
+
+// PERSONEN FREISCHALTEN (nur für den Besitzer sichtbar)
+async function updateInvites(change = {}) {
+  const btn = document.getElementById("btn-invite");
+  const status = document.getElementById("invites-status");
+  btn.disabled = true;
+  status.textContent = "";
+  try {
+    const { data } = await httpsCallable(functions, "manageInvites")(change);
+    const list = document.getElementById("invites-list");
+    list.innerHTML = "";
+    data.emails.forEach(email => {
+      const li = document.createElement("li");
+      li.className = "flex justify-between items-center gap-2 bg-gray-50 px-3 py-1.5 rounded-lg";
+      const text = document.createElement("span");
+      text.className = "min-w-0 break-words";
+      text.textContent = email;
+      const remove = document.createElement("button");
+      remove.className = "text-xs text-red-600 font-semibold";
+      remove.textContent = "Entfernen";
+      remove.onclick = () => {
+        if (confirm(`${email} den Zugang entziehen?`)) updateInvites({ action: "remove", email });
+      };
+      li.append(text, remove);
+      list.appendChild(li);
+    });
+    return true;
+  } catch (err) {
+    console.error(err);
+    status.textContent = `Fehler: ${err.message}`;
+    return false;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+document.getElementById("invite-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const input = document.getElementById("invite-email");
+  if (await updateInvites({ action: "add", email: input.value })) input.value = "";
+};
 
 // REZEPT SPEICHERN / AKTUALISIEREN
 document.getElementById("save").addEventListener("click", async () => {

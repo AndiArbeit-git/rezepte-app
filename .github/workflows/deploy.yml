@@ -1,8 +1,8 @@
 name: Deploy zu Firebase
 
 # Veröffentlicht Web-App und Cloud-Funktion, sobald etwas in main landet.
-# Bewusst nur "hosting" und "functions": Firestore-Regeln werden weiterhin
-# in der Firebase-Konsole gepflegt und hier nie angefasst.
+# Bewusst nur "hosting" und "functions": Die Regeln aus firestore.rules und
+# storage.rules werden von Hand in der Firebase-Konsole veröffentlicht.
 on:
   push:
     branches: [main]
@@ -38,6 +38,19 @@ jobs:
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
 
+      # Google-Konten der Besitzer, durch Komma getrennt. Sie kommen immer in die
+      # App und schalten dort weitere Personen frei. Ohne das Secret bricht der
+      # Deploy ab, sonst wären alle ausgesperrt.
+      - name: Besitzer der App übergeben
+        env:
+          OWNER_EMAILS: ${{ secrets.OWNER_EMAILS }}
+        run: |
+          emails="$(printf '%s' "$OWNER_EMAILS" | tr -s '[:space:],;' ',')"
+          case "$emails" in
+            *@*) printf 'OWNER_EMAILS=%s\n' "$emails" > functions/.env ;;
+            *) echo "::error::Das Secret OWNER_EMAILS fehlt."; exit 1 ;;
+          esac
+
       # Schlüssel des KI-Anbieters für den Rezept-Assistenten. Er landet nur in der
       # Cloud-Funktion. Ohne das Secret meldet sich der Assistent als nicht eingerichtet.
       - name: Schlüssel für den Rezept-Assistenten übergeben
@@ -46,7 +59,7 @@ jobs:
         run: |
           key="$(printf '%s' "$ASSISTANT_API_KEY" | tr -d '[:space:]')"
           if [ -n "$key" ]; then
-            printf 'ASSISTANT_API_KEY=%s\n' "$key" > functions/.env
+            printf 'ASSISTANT_API_KEY=%s\n' "$key" >> functions/.env
           fi
 
       # "predeploy" in firebase.json: Lint und Build der Funktion, dann werden nur

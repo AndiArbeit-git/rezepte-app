@@ -1,5 +1,6 @@
 import {onCall, HttpsError} from "firebase-functions/v2/https";
 import {FieldValue, getFirestore} from "firebase-admin/firestore";
+import {requireMember} from "./access";
 import {
   ADVICE_MODEL,
   askModels,
@@ -235,12 +236,7 @@ export const askAssistant = onCall({
   // Eine Instanz genügt und hält die Rezepte für alle im Speicher
   maxInstances: 1,
 }, async (request) => {
-  if (!request.auth) {
-    throw new HttpsError(
-      "unauthenticated",
-      "Der Nutzer muss angemeldet sein."
-    );
-  }
+  const {uid} = await requireMember(request);
   const messages = readMessages(request.data?.messages);
   const shownInput: unknown = request.data?.shownIds;
   const shownIds = (Array.isArray(shownInput) ? shownInput : [])
@@ -254,7 +250,7 @@ export const askAssistant = onCall({
   }
 
   try {
-    await countQuestion(request.auth.uid);
+    await countQuestion(uid);
 
     const [recipes, query] = await Promise.all([
       loadRecipes(),

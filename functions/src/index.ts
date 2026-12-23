@@ -2,35 +2,29 @@ import {onCall, HttpsError} from "firebase-functions/v2/https";
 import {initializeApp} from "firebase-admin/app";
 import {getFirestore} from "firebase-admin/firestore";
 import Bring from "bring-shopping";
+import {requireMember} from "./access";
 import {Ingredient, saveBringItem, toBringItems} from "./bring";
 
 initializeApp();
 const db = getFirestore();
 
 /**
- * Meldet den Nutzer mit den Zugangsdaten aus seinem Profil bei Bring! an.
+ * Meldet den Nutzer mit seinen gespeicherten Zugangsdaten bei Bring! an.
  * @param {string} uid Firebase-ID des Nutzers
- * @return {Promise} Angemeldeter Client und die früher gespeicherte Liste
+ * @return {Promise} Angemeldeter Client und die zuletzt gewählte Liste
  */
 async function loginToBring(
   uid: string
 ): Promise<{bring: Bring; listId?: string}> {
-  const userSnap = await db.doc(`users/${uid}`).get();
-  if (!userSnap.exists) {
-    throw new HttpsError(
-      "not-found",
-      "Keine Bring!-Zugangsdaten gefunden."
-    );
-  }
-
-  const userData = userSnap.data();
-  const email = userData?.bringEmail;
-  const password = userData?.bringPassword;
-
+  const [account, settings] = await db.getAll(
+    db.doc(`bringAccounts/${uid}`),
+    db.doc(`users/${uid}`)
+  );
+  const {email, password} = account.data() ?? {};
   if (!email || !password) {
     throw new HttpsError(
       "failed-precondition",
-      "Bring!-E-Mail oder Passwort fehlt im Profil."
+      "Bitte trag in den Einstellungen zuerst dein Bring!-Konto ein."
     );
   }
 
@@ -46,18 +40,38 @@ async function loginToBring(
       "Passwort in den Einstellungen."
     );
   }
-  return {bring, listId: userData?.bringListId};
+  return {bring, listId: settings.data()?.bringListId};
 }
 
-export const getBringLists = onCall(async (request) => {
-  if (!request.auth) {
+// Das Passwort landet dort, wo es laut Firestore-Regeln kein Browser liest.
+export const saveBringAccount = onCall(async (request) => {
+  const {uid} = await requireMember(request);
+  const {email, password} = request.data ?? {};
+  if (
+    typeof email !== "string" || typeof password !== "string" ||
+    !email !== !password || email.length > 320 || password.length > 1000
+  ) {
     throw new HttpsError(
-      "unauthenticated",
-      "Der Nutzer muss angemeldet sein."
+      "invalid-argument",
+      "Bitte trag E-Mail und Passwort deines Bring!-Kontos ein."
     );
   }
 
-  const {bring} = await loginToBring(request.auth.uid);
+  const account = db.doc(`bringAccounts/${uid}`);
+  const batch = db.batch();
+  if (email) batch.set(account, {email, password});
+  else batch.delete(account);
+  batch.set(
+    db.doc(`users/${uid}`), {bringEmail: email, bringLists: []}, {merge: true}
+  );
+  await batch.commit();
+  return {saved: Boolean(email)};
+});
+
+export const getBringLists = onCall(async (request) => {
+  const {uid} = await requireMember(request);
+
+  const {bring} = await loginToBring(uid);
   try {
     const {lists} = await bring.loadLists();
     return {
@@ -73,14 +87,8 @@ export const getBringLists = onCall(async (request) => {
 });
 
 export const sendToBring = onCall(async (request) => {
-  if (!request.auth) {
-    throw new HttpsError(
-      "unauthenticated",
-      "Der Nutzer muss angemeldet sein."
-    );
-  }
+  const {uid} = await requireMember(request);
 
-  const uid = request.auth.uid;
   const ingredients = request.data.ingredients as Ingredient[];
 
   if (!ingredients || !Array.isArray(ingredients)) {
@@ -158,6 +166,7 @@ export const sendToBring = onCall(async (request) => {
   }
 });
 
+export {claimAccess, manageInvites} from "./access";
 export {importRecipe} from "./importRecipe";
 export {deleteRecipeImage, uploadRecipeImage} from "./recipeImage";
 export {askAssistant} from "./assistant";
