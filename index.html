@@ -123,7 +123,31 @@
 <!-- 2. BILDSCHIRM: REZEPT LISTE -->
 <div id="view-recipes" class="hidden bg-white rounded-2xl shadow-xl p-6 border max-w-md mx-auto">
 <h3 class="text-xl font-bold text-gray-800 mb-4 border-b pb-2">📚 Alle Rezepte</h3>
-<input type="text" id="search" placeholder="🔍 Rezept durchsuchen..." class="w-full px-4 py-2 border rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-400 text-sm mb-4">
+<label for="search" class="sr-only">Nach Name oder Zutaten suchen</label>
+<input type="search" id="search" autocomplete="off" placeholder="🔍 Name oder Zutaten, z. B. Lachs Spinat" class="w-full px-4 py-2 border rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-400 text-base sm:text-sm mb-3">
+<div class="grid grid-cols-2 gap-2 text-xs font-semibold text-gray-700">
+<label>Zeit
+<select id="filter-time" class="w-full mt-1 px-2 py-2 border rounded-lg bg-white text-base sm:text-sm font-normal">
+<option value="">Beliebig</option>
+<option value="15">bis 15 Minuten</option>
+<option value="20">bis 20 Minuten</option>
+<option value="30">bis 30 Minuten</option>
+<option value="45">bis 45 Minuten</option>
+<option value="60">bis 1 Stunde</option>
+</select>
+</label>
+<label>Heft
+<select id="filter-issue" class="w-full mt-1 px-2 py-2 border rounded-lg bg-white text-base sm:text-sm font-normal"><option value="">Alle</option></select>
+</label>
+</div>
+<label id="filter-extra-row" class="hidden mt-3 text-xs text-gray-700">
+<input type="checkbox" id="filter-extra" class="mr-1 align-middle">
+Auch mit zusätzlicher Gar-, Kühl- oder Wartezeit
+</label>
+<div class="flex justify-between items-center gap-2 mt-3 mb-3 min-h-[28px]">
+<p id="recipes-count" role="status" class="text-xs text-gray-500"></p>
+<button id="filter-reset" class="hidden flex-shrink-0 text-xs bg-gray-200 hover:bg-gray-300 text-gray-700 px-3 py-1.5 rounded-full font-bold">Zurücksetzen</button>
+</div>
 <div id="recipes-display" class="space-y-4 max-h-[500px] overflow-y-auto"></div>
 </div>
 
