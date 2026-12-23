@@ -1,0 +1,11 @@
+rules_version = '2';
+
+// Wird nicht automatisch veröffentlicht, siehe firestore.rules. Bilder laden und
+// löschen nur Cloud-Funktionen, angezeigt werden sie über ihre geheime Adresse.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{file=**} {
+      allow read, write: if false;
+    }
+  }
+}

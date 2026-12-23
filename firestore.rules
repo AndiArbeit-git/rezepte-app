@@ -1,0 +1,32 @@
+rules_version = '2';
+
+// Wird nicht automatisch veröffentlicht. Nach einer Änderung den Inhalt in der
+// Firebase-Konsole unter Firestore > Regeln einfügen und veröffentlichen.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // "members" füllen nur Cloud-Funktionen, siehe functions/src/access.ts
+    function isMember() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/members/$(request.auth.uid));
+    }
+
+    match /members/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+    }
+
+    // Rezepte und Wochenplan teilen sich alle freigeschalteten Konten
+    match /recipes/{recipe} {
+      allow read, write: if isMember();
+    }
+    match /weeklyPlan/{plan} {
+      allow read, write: if isMember();
+    }
+
+    match /users/{uid} {
+      allow read, write: if isMember() && request.auth.uid == uid;
+    }
+
+    // Alles andere bleibt gesperrt, auch die Bring!-Zugangsdaten in
+    // "bringAccounts" und die Freigaben in "invites". Cloud-Funktionen sind davon nicht betroffen.
+  }
+}

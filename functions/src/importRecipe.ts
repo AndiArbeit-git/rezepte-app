@@ -1,4 +1,5 @@
 import {onCall, HttpsError} from "firebase-functions/v2/https";
+import {requireMember} from "./access";
 import {fetchPage, ImportError} from "./fetchPage";
 import {parseRecipe} from "./recipeParser";
 
@@ -6,12 +7,7 @@ export const importRecipe = onCall({
   timeoutSeconds: 30,
   maxInstances: 5,
 }, async (request) => {
-  if (!request.auth) {
-    throw new HttpsError(
-      "unauthenticated",
-      "Der Nutzer muss angemeldet sein."
-    );
-  }
+  await requireMember(request);
 
   const link = request.data?.url;
   if (typeof link !== "string" || link.length > 2000) {
