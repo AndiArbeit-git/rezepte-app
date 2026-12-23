@@ -51,6 +51,19 @@ jobs:
             *) echo "::error::Das Secret OWNER_EMAILS fehlt."; exit 1 ;;
           esac
 
+      # Damit verschlüsselt die Cloud-Funktion die Bring!-Passwörter. Wird das Secret
+      # geändert, müssen alle ihr Bring!-Passwort in der App neu eintragen.
+      - name: Schlüssel für die Bring!-Passwörter übergeben
+        env:
+          BRING_ENCRYPTION_KEY: ${{ secrets.BRING_ENCRYPTION_KEY }}
+        run: |
+          key="$(printf '%s' "$BRING_ENCRYPTION_KEY" | tr -d '[:space:]')"
+          if [ "${#key}" -lt 32 ]; then
+            echo "::error::Das Secret BRING_ENCRYPTION_KEY fehlt oder ist zu kurz."
+            exit 1
+          fi
+          printf 'BRING_ENCRYPTION_KEY=%s\n' "$key" >> functions/.env
+
       # Schlüssel des KI-Anbieters für den Rezept-Assistenten. Er landet nur in der
       # Cloud-Funktion. Ohne das Secret meldet sich der Assistent als nicht eingerichtet.
       - name: Schlüssel für den Rezept-Assistenten übergeben
