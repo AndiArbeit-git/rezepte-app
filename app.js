@@ -1,5 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, doc, setDoc, getDoc, getDocsFromServer, deleteDoc, updateDoc, deleteField, writeBatch } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+import { getFirestore, collection, addDoc, onSnapshot, query, where, doc, setDoc, getDoc, getDocsFromServer, getCountFromServer, updateDoc, deleteField, arrayUnion, serverTimestamp, Timestamp, writeBatch } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-functions.js";
 
@@ -957,6 +957,7 @@ async function openApp(user) {
     console.error(err);
     if (auth.currentUser !== user) return;
     const denied = err.code === "functions/permission-denied";
+    if (denied) await writeRecipeCache(null);
     showLogin(denied ? err.message : "Die Anmeldung konnte nicht geprüft werden. Prüfe deine Internetverbindung und versuche es noch einmal.",
       denied ? ["btn-login-switch"] : ["btn-login-retry", "btn-login-switch"]);
     return;
@@ -1000,6 +1001,8 @@ document.getElementById("btn-login").onclick = async () => {
 };
 
 async function logout() {
+  stopData();
+  await writeRecipeCache(null);
   await signOut(auth);
   location.reload(); // Räumt alles weg, was noch von diesem Konto angezeigt wird
 }
@@ -1019,7 +1022,7 @@ async function runBulkImport() {
         steps: r.steps || [],
         authorId: auth.currentUser.uid,
         createdAt: new Date(),
-        updatedAt: new Date()
+        updatedAt: serverTimestamp()
       });
       console.log("Importiert:", r.name);
     } catch (e) {
@@ -1338,9 +1341,9 @@ document.getElementById("import-file").onchange = async (e) => {
     if (!Array.isArray(data)) throw new Error("Das ist keine gültige Rezeptdatei.");
 
     // Vorhandene Namen überspringen, damit ein zweiter Import nichts verdoppelt
-    const existing = await getDocsFromServer(collection(db, "recipes"));
-    const names = new Set(existing.docs.map(d => nameKey(d.data().name || d.data().title)));
-    const withoutTime = new Map(existing.docs.filter(d => !d.data().time).map(d => [nameKey(d.data().name || d.data().title), d.ref]));
+    const existing = existingRecipes();
+    const names = new Set(existing.map(r => nameKey(r.name || r.title)));
+    const withoutTime = new Map(existing.filter(r => !r.time).map(r => [nameKey(r.name || r.title), doc(db, "recipes", r.id)]));
     const recipes = [];
     const missingTimes = []; // Früher importierte Rezepte, denen nur die Zubereitungszeit fehlt
     let duplicates = 0;
@@ -1366,7 +1369,7 @@ document.getElementById("import-file").onchange = async (e) => {
       for (let i = 0; i < missingTimes.length; i += IMPORT_BATCH_SIZE) {
         status.textContent = `Zeiten werden ergänzt, ${i} von ${missingTimes.length}...`;
         const batch = writeBatch(db);
-        missingTimes.slice(i, i + IMPORT_BATCH_SIZE).forEach(({ ref, time }) => batch.update(ref, { time, updatedAt: new Date() }));
+        missingTimes.slice(i, i + IMPORT_BATCH_SIZE).forEach(({ ref, time }) => batch.update(ref, { time, updatedAt: serverTimestamp() }));
         await batch.commit();
       }
       showToast(`${missingTimes.length} Zubereitungszeiten ergänzt!`);
@@ -1391,7 +1394,7 @@ document.getElementById("import-file").onchange = async (e) => {
           authorId: auth.currentUser.uid,
           // Die Liste zeigt Neues zuerst, so bleibt die Reihenfolge der Datei erhalten
           createdAt: new Date(start - i - j),
-          updatedAt: new Date(start)
+          updatedAt: serverTimestamp()
         });
       });
       await batch.commit();
@@ -1447,8 +1450,7 @@ document.getElementById("import-images").onchange = async (e) => {
   try {
     status.textContent = "Datei wird geprüft...";
     const { entries, blob } = await readImageFile(file);
-    const existing = await getDocsFromServer(collection(db, "recipes"));
-    const byName = new Map(existing.docs.map(d => [nameKey(d.data().name || d.data().title), d]));
+    const byName = new Map(existingRecipes().map(r => [nameKey(r.name || r.title), r]));
 
     // Nur fehlende Bilder ergänzen. So bleiben eigene Bilder erhalten, und nach
     // einem Abbruch macht ein zweiter Versuch dort weiter, wo der erste aufhörte.
@@ -1457,8 +1459,8 @@ document.getElementById("import-images").onchange = async (e) => {
     entries.forEach(entry => {
       const recipe = byName.get(nameKey(entry.name));
       if (!recipe) { missing++; return; }
-      const fields = ["image", "pageImage"].filter(field => entry[field] && !recipe.data()[field]);
-      if (fields.length > 0) jobs.push({ entry, fields, ref: recipe.ref });
+      const fields = ["image", "pageImage"].filter(field => entry[field] && !recipe[field]);
+      if (fields.length > 0) jobs.push({ entry, fields, ref: doc(db, "recipes", recipe.id) });
     });
     const missingText = missing ? ` Übersprungen: ${missing} ohne passendes Rezept.` : "";
     if (jobs.length === 0) {
@@ -1489,7 +1491,7 @@ document.getElementById("import-images").onchange = async (e) => {
         done.forEach(({ ref, field, data }) => batch.update(ref, {
           [field]: data,
           authorId: auth.currentUser.uid,
-          updatedAt: new Date()
+          updatedAt: serverTimestamp()
         }));
         await batch.commit();
       } catch (err) {
@@ -1787,34 +1789,185 @@ function onDataError(err) {
   showLogin("Deine Rezepte konnten nicht geladen werden.", ["btn-login-retry", "btn-login-switch"]);
 }
 
-function startData() {
-  const q = query(collection(db, "recipes"), orderBy("createdAt", "desc"));
-  const stopRecipes = onSnapshot(q, (snapshot) => {
-    allRecipes = [];
-    snapshot.forEach(doc => allRecipes.push({ id: doc.id, ...doc.data() }));
-    renderRecipesList();
-    days.forEach(day => {
-      const select = document.getElementById(`select-${day.toLowerCase()}`);
-      if (!select) return;
-      const currentVal = select.value;
-      select.innerHTML = '<option value="">+ Rezept</option>';
-      allRecipes.forEach(r => select.add(new Option(r.name || r.title, r.id)));
-      select.value = currentVal;
-    });
-    renderWeeklyPlanUI();
-  }, onDataError);
+// REZEPTE SPARSAM LADEN
+// Firestore zählt jedes geladene Rezept als Lesezugriff. Deshalb merkt sich der
+// Browser alle Rezepte und holt nur, was sich seitdem geändert hat. Das klappt nur,
+// wenn jede Änderung an einem Rezept "updatedAt: serverTimestamp()" setzt.
+const RECIPE_CACHE_MAX_AGE = 30 * 24 * 60 * 60 * 1000; // Danach zur Sicherheit alles neu laden
+// Gelöschte Rezepte tauchen bei den Änderungen nicht auf, darum stehen ihre IDs hier.
+// Das Dokument liegt neben dem Wochenplan, weil die Firestore-Regeln das schon erlauben.
+const deletedRecipesRef = doc(db, "weeklyPlan", "deletedRecipes");
+let knownRecipes = new Map(); // Alle Rezepte nach ID, auch gerade erst gelöschte
+let deletedRecipeIds = new Set();
+let recipesComplete = false; // Erst wahr, wenn der Stand mit dem Server abgeglichen ist
 
-  const stopPlan = onSnapshot(doc(db, "weeklyPlan", "current"), (docSnap) => {
+async function recipeStore(mode, action) {
+  const database = await new Promise((resolve, reject) => {
+    const request = indexedDB.open("rezepte", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("cache");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = database.transaction("cache", mode);
+      const request = action(transaction.objectStore("cache"));
+      transaction.oncomplete = () => resolve(request.result);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  } finally {
+    database.close();
+  }
+}
+
+// Ohne Browser-Speicher, etwa im privaten Modus, lädt die App wie früher alles
+const readRecipeCache = () => recipeStore("readonly", store => store.get("recipes"))
+  .catch(err => { console.warn("Gemerkte Rezepte nicht lesbar:", err); });
+const writeRecipeCache = (value) => recipeStore("readwrite", store => value ? store.put(value, "recipes") : store.delete("recipes"))
+  .catch(err => { console.warn("Rezepte nicht gemerkt:", err); });
+
+// Zeitpunkte als Mikrosekunden, denn Timestamp-Objekte überstehen den Browser-Speicher nicht
+const toMicros = (time) => time instanceof Timestamp ? time.seconds * 1e6 + time.nanoseconds / 1e3 : 0;
+
+function readRecipeDoc(snap) {
+  const data = snap.data({ serverTimestamps: "estimate" });
+  return {
+    ...data,
+    id: snap.id,
+    ...(data.createdAt !== undefined && { createdAt: toMicros(data.createdAt) }),
+    updatedAt: toMicros(data.updatedAt)
+  };
+}
+
+const remainingRecipes = () => [...knownRecipes.values()].filter(r => !deletedRecipeIds.has(r.id));
+
+// Für die Importe, die Vorhandenes erkennen müssen
+function existingRecipes() {
+  if (!recipesComplete) throw new Error("Deine Rezepte sind noch nicht vollständig geladen. Prüfe deine Internetverbindung und versuche es gleich noch einmal.");
+  return remainingRecipes();
+}
+
+function showRecipes() {
+  allRecipes = remainingRecipes()
+    .filter(r => r.createdAt !== undefined)
+    .sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1));
+  renderRecipesList();
+  days.forEach(day => {
+    const select = document.getElementById(`select-${day.toLowerCase()}`);
+    if (!select) return;
+    const currentVal = select.value;
+    select.innerHTML = '<option value="">+ Rezept</option>';
+    allRecipes.forEach(r => select.add(new Option(r.name || r.title, r.id)));
+    select.value = currentVal;
+  });
+  renderWeeklyPlanUI();
+}
+
+function startData() {
+  stopData();
+  const uid = auth.currentUser.uid;
+  const recipesRef = collection(db, "recipes");
+  const stops = [];
+  let stopped = false;
+  let loadedAt = 0; // Wann zuletzt alle Rezepte geladen wurden
+  stopData = () => {
+    stopped = true;
+    stops.forEach(stop => stop());
+  };
+  const fail = (err) => { if (!stopped) onDataError(err); };
+  // Startet einen Listener und wartet auf den ersten Stand vom Server
+  const listen = (target, onData) => new Promise(resolve => {
+    stops.push(onSnapshot(target, { includeMetadataChanges: true }, (snapshot) => {
+      onData(snapshot);
+      if (!snapshot.metadata.fromCache) resolve();
+    }, fail));
+  });
+  const saveCache = () => writeRecipeCache({ uid, loadedAt, recipes: remainingRecipes() });
+  // Nur bestätigte und vollständige Stände merken, sonst fehlt beim nächsten Start etwas
+  let changesConfirmed = false;
+  let unsaved = false;
+  const saveChanges = () => {
+    if (!unsaved || !changesConfirmed) return;
+    unsaved = false;
+    saveCache();
+  };
+
+  async function loadAll() {
+    const snapshot = await getDocsFromServer(recipesRef);
+    if (stopped) return;
+    knownRecipes = new Map(snapshot.docs.map(snap => [snap.id, readRecipeDoc(snap)]));
+    loadedAt = Date.now();
+    showRecipes();
+    saveCache();
+  }
+
+  async function syncRecipes() {
+    recipesComplete = false;
+    knownRecipes = new Map();
+    deletedRecipeIds = new Set();
+    const cache = await readRecipeCache();
+    if (stopped) return;
+    const age = Date.now() - cache?.loadedAt;
+    const useCache = cache?.uid === uid && age >= 0 && age < RECIPE_CACHE_MAX_AGE;
+    if (useCache) {
+      knownRecipes = new Map(cache.recipes.map(r => [r.id, r]));
+      loadedAt = cache.loadedAt;
+      showRecipes();
+    } else {
+      await loadAll();
+      if (stopped) return;
+    }
+
+    // Zeitpunkte in der Zukunft stammen von einer falsch gehenden Uhr und zählen nicht
+    const now = Date.now() * 1000;
+    const newest = remainingRecipes().reduce((max, r) => r.updatedAt <= now ? Math.max(max, r.updatedAt) : max, 0);
+    const since = new Timestamp(Math.floor(newest / 1e6), (newest % 1e6) * 1000);
+    await Promise.all([
+      listen(query(recipesRef, where("updatedAt", ">", since)), (snapshot) => {
+        const changes = snapshot.docChanges();
+        changes.forEach(({ type, doc: snap }) => {
+          if (type === "removed") knownRecipes.delete(snap.id);
+          else knownRecipes.set(snap.id, readRecipeDoc(snap));
+        });
+        if (changes.length > 0) {
+          unsaved = true;
+          showRecipes();
+        }
+        changesConfirmed = !snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites;
+        saveChanges();
+      }),
+      listen(deletedRecipesRef, (snapshot) => {
+        const before = remainingRecipes().length;
+        deletedRecipeIds = new Set(snapshot.data()?.ids);
+        if (remainingRecipes().length === before) return;
+        unsaved = true;
+        showRecipes();
+        saveChanges();
+      })
+    ]);
+
+    // Findet auch Rezepte, die an der App vorbei gelöscht wurden, etwa in der Firebase-Konsole
+    if (useCache && !stopped) {
+      const count = (await getCountFromServer(recipesRef)).data().count;
+      if (!stopped && count !== remainingRecipes().length) await loadAll();
+    }
+    if (!stopped) recipesComplete = true;
+  }
+
+  syncRecipes().catch(fail);
+  stops.push(onSnapshot(doc(db, "weeklyPlan", "current"), (docSnap) => {
     currentPlan = docSnap.exists() ? docSnap.data() : {};
     renderWeeklyPlanUI();
-  }, onDataError);
-  stopData = () => { stopRecipes(); stopPlan(); };
+  }, fail));
 }
 
 async function deleteRecipe(recipe) {
   if (confirm("Rezept wirklich löschen?")) {
     try {
-      await deleteDoc(doc(db, "recipes", recipe.id));
+      const batch = writeBatch(db);
+      batch.delete(doc(db, "recipes", recipe.id));
+      batch.set(deletedRecipesRef, { ids: arrayUnion(recipe.id) }, { merge: true });
+      await batch.commit();
       showToast("Rezept gelöscht!");
       await Promise.all([deleteImageFile(recipe.image), deleteImageFile(recipe.pageImage)]);
     } catch (err) { console.error(err); }
@@ -2222,7 +2375,7 @@ document.getElementById("save").addEventListener("click", async () => {
     steps: recipeSteps,
     nutrition: { calories, protein, carbs, fat },
     ...(importedRecipe && { sourceUrl: importedRecipe.sourceUrl, servings: importedRecipe.servings }),
-    updatedAt: new Date()
+    updatedAt: serverTimestamp()
   };
 
   // Vor dem Hochladen merken, falls inzwischen ein anderes Rezept geöffnet wird
