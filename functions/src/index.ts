@@ -1,12 +1,48 @@
 import {onCall, HttpsError} from "firebase-functions/v2/https";
 import {initializeApp} from "firebase-admin/app";
-import {getFirestore} from "firebase-admin/firestore";
+import {
+  DocumentSnapshot, FieldValue, getFirestore,
+} from "firebase-admin/firestore";
 import Bring from "bring-shopping";
 import {requireMember} from "./access";
 import {Ingredient, saveBringItem, toBringItems} from "./bring";
+import {decryptPassword, encryptPassword} from "./passwordCrypto";
 
 initializeApp();
 const db = getFirestore();
+
+/**
+ * Liest das Bring!-Passwort. Früher unverschlüsselt gespeicherte Passwörter
+ * werden dabei verschlüsselt.
+ * @param {DocumentSnapshot} account Eintrag aus "bringAccounts"
+ * @return {Promise<string>} Passwort im Klartext, leer wenn keines da ist
+ */
+async function readPassword(account: DocumentSnapshot): Promise<string> {
+  const {password, passwordEncrypted} = account.data() ?? {};
+  if (passwordEncrypted) {
+    try {
+      return decryptPassword(passwordEncrypted, account.id);
+    } catch (error) {
+      console.error("Bring!-Passwort nicht entschlüsselt:", error);
+      throw new HttpsError(
+        "failed-precondition",
+        "Bitte trag dein Bring!-Passwort in den Einstellungen neu ein."
+      );
+    }
+  }
+  if (password) {
+    try {
+      await account.ref.update({
+        passwordEncrypted: encryptPassword(password, account.id),
+        password: FieldValue.delete(),
+      }, {lastUpdateTime: account.updateTime});
+    } catch (error) {
+      // Beim nächsten Aufruf klappt es, Bring! funktioniert trotzdem
+      console.error("Bring!-Passwort noch nicht verschlüsselt:", error);
+    }
+  }
+  return password ?? "";
+}
 
 /**
  * Meldet den Nutzer mit seinen gespeicherten Zugangsdaten bei Bring! an.
@@ -20,7 +56,8 @@ async function loginToBring(
     db.doc(`bringAccounts/${uid}`),
     db.doc(`users/${uid}`)
   );
-  const {email, password} = account.data() ?? {};
+  const email = account.data()?.email;
+  const password = await readPassword(account);
   if (!email || !password) {
     throw new HttpsError(
       "failed-precondition",
@@ -43,7 +80,8 @@ async function loginToBring(
   return {bring, listId: settings.data()?.bringListId};
 }
 
-// Das Passwort landet dort, wo es laut Firestore-Regeln kein Browser liest.
+// Das Passwort landet verschlüsselt dort, wo es laut Firestore-Regeln kein
+// Browser liest.
 export const saveBringAccount = onCall(async (request) => {
   const {uid} = await requireMember(request);
   const {email, password} = request.data ?? {};
@@ -59,8 +97,14 @@ export const saveBringAccount = onCall(async (request) => {
 
   const account = db.doc(`bringAccounts/${uid}`);
   const batch = db.batch();
-  if (email) batch.set(account, {email, password});
-  else batch.delete(account);
+  if (email) {
+    batch.set(account, {
+      email,
+      passwordEncrypted: encryptPassword(password, uid),
+    });
+  } else {
+    batch.delete(account);
+  }
   batch.set(
     db.doc(`users/${uid}`), {bringEmail: email, bringLists: []}, {merge: true}
   );

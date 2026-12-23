@@ -1,6 +1,7 @@
 import {CallableRequest, HttpsError, onCall} from "firebase-functions/v2/https";
 import {getAuth} from "firebase-admin/auth";
 import {FieldValue, getFirestore} from "firebase-admin/firestore";
+import {encryptPassword} from "./passwordCrypto";
 
 // Google-Konten der Besitzer. Sie stehen im GitHub-Secret OWNER_EMAILS, weil
 // das Repository öffentlich ist (siehe deploy.yml). Alle weiteren Personen
@@ -56,7 +57,7 @@ async function moveSettings(oldUid: string, uid: string): Promise<void> {
     if (old.bringEmail && !account.exists) {
       transaction.set(accountRef, {
         email: old.bringEmail,
-        password: old.bringPassword,
+        passwordEncrypted: encryptPassword(old.bringPassword, uid),
       });
       transaction.set(db.doc(`users/${uid}`), {
         bringEmail: old.bringEmail,
