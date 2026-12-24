@@ -117,19 +117,34 @@ export function matchesTerm(text: string, term: string): boolean {
 }
 
 /**
- * Liest die Minuten aus Angaben wie "30 Minuten" oder "1:15 Stunden".
+ * Liest eine Dauer wie "30 Minuten" oder "1:15 Stunden".
+ * @param {string} text Text aus normalize()
+ * @return {number|null} Minuten, null ohne lesbare Angabe
+ */
+function parseDuration(text: string): number | null {
+  const match = text.match(/(\d+)(?::(\d+))?\s*([¼½¾])?\s*(mi|st|h\b)/);
+  if (!match) return null;
+  if (match[4] === "mi") return Number(match[1]);
+  const fraction = {"¼": 15, "½": 30, "¾": 45}[match[3]] ?? 0;
+  return Number(match[1]) * 60 + Number(match[2] ?? 0) + fraction;
+}
+
+/**
+ * Liest die gesamten Minuten aus Angaben wie "30 Minuten" oder "20 Minuten
+ * plus 40 Minuten Garzeit", wie readTime() in app.js.
  * @param {string} time Zeitangabe aus dem Rezept
  * @return {number|null} Minuten, Infinity bei zusätzlicher Gar- oder
  *   Wartezeit unbekannter Länge, null ohne lesbare Angabe
  */
 export function parseMinutes(time: string): number | null {
   const text = normalize(time);
-  const match = text.match(/(\d+)(?::(\d+))?\s*([¼½¾])?\s*(mi|st|h\b)/);
-  if (!match) return null;
-  if (/\+|\bpl?us|zeit/.test(text)) return Infinity;
-  if (match[4] === "mi") return Number(match[1]);
-  const fraction = {"¼": 15, "½": 30, "¾": 45}[match[3]] ?? 0;
-  return Number(match[1]) * 60 + Number(match[2] ?? 0) + fraction;
+  const parts = text.split(/\+|\bpl?us/);
+  const durations = parts.map(parseDuration);
+  if (durations.every((duration) => duration === null)) return null;
+  if (parts.length === 1 && text.includes("zeit")) return Infinity;
+  return durations.reduce<number>(
+    (sum, duration) => sum + (duration ?? Infinity), 0
+  );
 }
 
 /**

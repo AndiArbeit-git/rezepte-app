@@ -918,7 +918,7 @@ let currentPlan = {};
 let currentShoppingList = [];
 const checkedItems = new Set(); // Abgehakte Zutaten werden nicht an Bring! gesendet
 let editingRecipeId = null;
-let importedRecipe = null; // Quelle und Portionen eines per Link importierten Rezepts
+let importedRecipe = null; // Quelle, Portionen und Zeit eines per Link importierten Rezepts
 let savedImage = null; // Bild des Rezepts, das gerade bearbeitet wird
 let editedImage = null; // Bild, das beim Öffnen zum Bearbeiten gespeichert war
 let newImage = null; // Neu ausgewähltes Bild als Data-URL, noch nicht hochgeladen
@@ -1250,6 +1250,9 @@ function setImportedRecipe(recipe) {
   const servings = recipe?.servings;
   document.getElementById("import-servings").value = servings || "";
   document.getElementById("import-servings-row").classList.toggle("hidden", !servings);
+  const time = document.getElementById("import-time");
+  time.textContent = recipe?.time ? `⏱ ${recipe.time}` : "";
+  time.classList.toggle("hidden", !recipe?.time);
 }
 
 // Bereitet das Foto der Rezeptseite wie ein selbst ausgewähltes vor. Hochgeladen wird es erst beim Speichern.
@@ -1304,7 +1307,7 @@ document.getElementById("import-form").onsubmit = async (e) => {
     recipeSteps = data.steps;
     renderIngredients();
     renderSteps();
-    setImportedRecipe({ sourceUrl: data.sourceUrl, servings: data.servings });
+    setImportedRecipe({ sourceUrl: data.sourceUrl, servings: data.servings, time: data.time });
     setFormImage(linkedImage);
     newImage = image;
     renderImage();
@@ -1606,15 +1609,26 @@ const searchPatterns = (text) => normalizeText(text)
   .filter(term => term && !["mit", "und"].includes(term))
   .map(termPattern);
 
-// Liest Angaben wie "30 Minuten plus Kühlzeit" oder "1:15 Stunden", null ohne lesbare Zeit
-function readTime(recipe) {
-  const text = normalizeText(recipe.time);
+// Liest eine Dauer wie "30 Minuten" oder "1:15 Stunden" in Minuten, null ohne lesbare Zeit
+function readDuration(text) {
   const match = text.match(/(\d+)(?::(\d+))?\s*([¼½¾])?\s*(mi|st|h\b)/);
   if (!match) return null;
   const fraction = { "¼": 15, "½": 30, "¾": 45 }[match[3]] || 0;
+  return match[4] === "mi" ? Number(match[1]) : Number(match[1]) * 60 + Number(match[2] || 0) + fraction;
+}
+
+// Liest Angaben wie "30 Minuten plus Kühlzeit" oder "20 Minuten plus 40 Minuten Garzeit",
+// wie parseMinutes() in functions/src/recipeSearch.ts. null ohne lesbare Zeit
+function readTime(recipe) {
+  const text = normalizeText(recipe.time);
+  const parts = text.split(/\+|\bpl?us/);
+  const durations = parts.map(readDuration);
+  const minutes = durations.find(duration => duration !== null);
+  if (minutes === undefined) return null;
+  const isUnclear = durations.includes(null) || (parts.length === 1 && text.includes("zeit"));
   return {
-    minutes: match[4] === "mi" ? Number(match[1]) : Number(match[1]) * 60 + Number(match[2] || 0) + fraction,
-    extra: /\+|\bpl?us|zeit/.test(text) // Zusätzliche Zeit unbekannter Länge
+    minutes, // Ohne zusätzliche Gar-, Kühl- oder Wartezeit
+    total: isUnclear ? null : durations.reduce((sum, duration) => sum + duration, 0) // null bei Zusatzzeit unbekannter Länge
   };
 }
 
@@ -1656,7 +1670,9 @@ function filterRecipes() {
   return {
     recipes: matches.filter(recipe => {
       const time = readTime(recipe);
-      return time && time.minutes <= maxMinutes && (extraFilter.checked || !time.extra);
+      if (!time) return false;
+      const isReady = time.total !== null && time.total <= maxMinutes;
+      return isReady || (extraFilter.checked && time.minutes <= maxMinutes);
     }),
     withoutTime: matches.filter(recipe => !readTime(recipe)).length
   };
@@ -2545,6 +2561,7 @@ document.getElementById("save").addEventListener("click", async () => {
     steps: recipeSteps,
     nutrition: { calories, protein, carbs, fat },
     ...(importedRecipe && { sourceUrl: importedRecipe.sourceUrl, servings: importedRecipe.servings }),
+    ...(importedRecipe?.time && { time: importedRecipe.time }),
     updatedAt: serverTimestamp()
   };
 

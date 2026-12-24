@@ -19,6 +19,8 @@ export interface ImportedRecipe {
     fat: number | null;
   };
   steps: string[];
+  /** Zeit wie "20 Minuten plus 40 Minuten Garzeit", leer ohne Angabe. */
+  time: string;
   /** Link zum Foto, möglicherweise relativ; leer, wenn keins angegeben ist. */
   imageLink: string;
 }
@@ -221,6 +223,56 @@ function parseSteps(value: unknown): string[] {
 }
 
 /**
+ * Liest eine Dauer im ISO-Format von schema.org.
+ * @param {unknown} value Wert wie "PT1H15M"
+ * @return {number} Minuten, 0 ohne lesbare Angabe
+ */
+function parseIsoDuration(value: unknown): number {
+  const match = /^P(?:(\d+)D)?(?:T(?:([\d.]+)H)?(?:([\d.]+)M)?)?/i
+    .exec(cleanText(value));
+  if (!match) return 0;
+  const [days, hours, minutes] =
+    match.slice(1).map((part) => Number(part ?? 0) || 0);
+  return Math.round((days * 24 + hours) * 60 + minutes);
+}
+
+/**
+ * Schreibt eine Dauer so, wie sie auch in den Heften steht.
+ * @param {number} minutes Dauer in Minuten
+ * @return {string} Text wie "45 Minuten" oder "1:15 Stunden"
+ */
+function formatDuration(minutes: number): string {
+  if (minutes < 60) return minutes === 1 ? "1 Minute" : `${minutes} Minuten`;
+  if (minutes === 60) return "1 Stunde";
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return `${hours}${rest ? `:${String(rest).padStart(2, "0")}` : ""} Stunden`;
+}
+
+/**
+ * Fasst die Zeiten zusammen. Vorn steht die Arbeitszeit, danach folgen die
+ * übrigen Zeiten mit "plus". Daran erkennt sie der Zeitfilter der App.
+ * @param {JsonObject} recipe Rezept aus den JSON-LD-Daten
+ * @return {string} Zeitangabe, leer ohne lesbare Zeiten
+ */
+function parseTime(recipe: JsonObject): string {
+  const prep = parseIsoDuration(recipe.prepTime);
+  const cook = parseIsoDuration(recipe.cookTime);
+  const total = parseIsoDuration(recipe.totalTime);
+  // Ohne Arbeitszeit lässt sich die Gesamtzeit nicht aufteilen
+  if (!prep) {
+    const time = Math.max(cook, total);
+    return time ? formatDuration(time) : "";
+  }
+  const rest = total - prep - cook;
+  return [
+    formatDuration(prep),
+    cook > 0 && `${formatDuration(cook)} Garzeit`,
+    rest > 0 && `${formatDuration(rest)} ${cook ? "Ruhezeit" : "Wartezeit"}`,
+  ].filter(Boolean).join(" plus ");
+}
+
+/**
  * Sucht den Link eines Fotos, auf das nur per "@id" verwiesen wird. So bindet
  * zum Beispiel Chefkoch das Foto ein.
  * @param {unknown} node Teil der JSON-LD-Daten
@@ -332,6 +384,7 @@ export function parseRecipe(html: string): ImportedRecipe | null {
         fat: firstNumber(nutrition.fatContent),
       },
       steps: parseSteps(recipe.recipeInstructions).slice(0, MAX_STEPS),
+      time: parseTime(recipe),
       imageLink: parseImage(recipe.image, data) || parsePreviewImage(html),
     };
   }
