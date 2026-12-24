@@ -1250,6 +1250,9 @@ function setImportedRecipe(recipe) {
   const servings = recipe?.servings;
   document.getElementById("import-servings").value = servings || "";
   document.getElementById("import-servings-row").classList.toggle("hidden", !servings);
+  // Ohne Angabe auf der Rezeptseite lässt sich die Zahl bei den Zutaten eintragen
+  document.getElementById("servings-row").classList.toggle("hidden", Boolean(servings));
+  document.getElementById("servings").value = "";
   const time = document.getElementById("import-time");
   time.textContent = recipe?.time ? `⏱ ${recipe.time}` : "";
   time.classList.toggle("hidden", !recipe?.time);
@@ -1736,7 +1739,7 @@ function renderRecipesList() {
     if (recipe.servings) {
       const servings = document.createElement("p");
       servings.className = "text-[11px] text-gray-500 mb-1";
-      servings.textContent = `Zutaten für ${recipe.servings} ${recipe.servings === 1 ? "Portion" : "Portionen"}`;
+      servings.textContent = `Zutaten für ${portionText(recipe.servings)}`;
       card.appendChild(servings);
     }
     
@@ -1797,7 +1800,8 @@ function renderRecipesList() {
   });
 }
 
-function showRecipeDetails(recipe) {
+// Aus dem Wochenplan geöffnet, zeigt die Ansicht die Mengen für die geplanten Portionen
+function showRecipeDetails(recipe, { portions = recipe.servings, factor = 1 } = {}) {
   document.getElementById("detail-title").textContent = recipe.name || recipe.title;
   const img = document.getElementById("detail-image");
   img.removeAttribute("src"); // Nie kurz das Bild des vorigen Rezepts zeigen
@@ -1814,12 +1818,16 @@ function showRecipeDetails(recipe) {
   document.getElementById("detail-page-link").href = pageUrl || "#";
   document.getElementById("detail-page").classList.toggle("hidden", !pageUrl);
 
+  document.getElementById("detail-ingredients-title").textContent = portions ? `Zutaten für ${portionText(portions)}:` : "Zutaten:";
+  const stepsNote = document.getElementById("detail-steps-note");
+  stepsNote.textContent = `Mengen im Text gelten für ${recipe.servings ? portionText(recipe.servings) : "das einfache Rezept"}.`;
+  stepsNote.classList.toggle("hidden", factor === 1 || !recipe.steps?.length);
   const ingUI = document.getElementById("detail-ingredients");
   ingUI.innerHTML = "";
   recipe.ingredients?.forEach(ing => {
     const li = document.createElement("li");
     const amount = document.createElement("b");
-    amount.textContent = `${ing.amount > 0 ? ing.amount : ""} ${ing.unit}`;
+    amount.textContent = `${ing.amount > 0 ? roundAmount(ing.amount * factor) : ""} ${ing.unit}`;
     li.append(amount, ` ${ing.name}`);
     ingUI.appendChild(li);
   });
@@ -1841,6 +1849,39 @@ function showRecipeDetails(recipe) {
   switchView("detail");
 }
 
+// PORTIONEN IM WOCHENPLAN
+// "persons" im Plan gilt für alle Gerichte, "portions" an einem Gericht nur für dieses.
+// "mult" vervielfacht das ganze Rezept. Das nutzen frühere Einträge und Rezepte ohne Portionsangabe.
+const MAX_PERSONS = 12;
+const BATCH_SERVINGS = 6; // Darüber zählt "servings" meist Stücke oder Scheiben, nicht Esser
+const portionText = (count) => `${String(roundAmount(count)).replace(".", ",")} ${count === 1 ? "Portion" : "Portionen"}`;
+
+const defaultPortions = (recipe, persons) =>
+  persons > 0 && recipe.servings <= BATCH_SERVINGS ? persons : recipe.servings;
+
+function planAmounts(item, recipe, persons) {
+  const mult = item.mult > 0 ? item.mult : 1;
+  if (!(recipe.servings > 0)) return { portions: null, factor: mult };
+  const portions = item.portions || (mult === 1 ? defaultPortions(recipe, persons) : recipe.servings * mult);
+  return { portions, factor: portions / recipe.servings };
+}
+
+// Entspricht die Zahl der Vorgabe, folgt das Gericht wieder der Personenzahl
+function withPortions(item, recipe, count, persons) {
+  if (!(recipe.servings > 0)) return { rId: item.rId, mult: count };
+  return { rId: item.rId, mult: 1, ...(count !== defaultPortions(recipe, persons) && { portions: count }) };
+}
+
+const personsSelect = document.getElementById("plan-persons");
+for (let count = 1; count <= MAX_PERSONS; count++) {
+  personsSelect.add(new Option(`${count} ${count === 1 ? "Person" : "Personen"}`, count));
+}
+personsSelect.onchange = async () => {
+  if (personsSelect.value) currentPlan.persons = Number(personsSelect.value);
+  else delete currentPlan.persons;
+  await savePlan();
+};
+
 // WOCHENPLAN RENDERN
 const grid = document.getElementById("weeks-grid");
 days.forEach(day => {
@@ -1851,22 +1892,18 @@ days.forEach(day => {
     <span class="font-bold text-gray-700 text-xs mb-1 block">${day}</span>
     <div id="plan-list-${dayId}" class="space-y-1.5 mb-2"></div>
     <div id="daily-nut-${dayId}" class="text-[9px] text-gray-500 border-t pt-1 mb-2"></div>
-    <div class="space-y-1">
-      <select id="select-${dayId}" class="w-full p-1 border rounded text-[10px] bg-white focus:outline-none"></select>
-      <div class="flex gap-1">
-        <input type="number" id="mult-${dayId}" value="1" min="1" class="flex-1 min-w-0 p-1 border rounded text-[10px] text-center bg-white">
-        <button id="add-to-${dayId}" class="bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1 rounded text-xs font-bold">+</button>
-      </div>
+    <div class="flex gap-1 lg:flex-col">
+      <select id="select-${dayId}" aria-label="Rezept für ${day}" class="flex-1 lg:flex-none min-w-0 p-1 border rounded text-[10px] bg-white focus:outline-none"></select>
+      <button id="add-to-${dayId}" aria-label="Rezept am ${day} einplanen" class="bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1 rounded text-xs font-bold">+</button>
     </div>
   `;
   grid.appendChild(div);
 
   document.getElementById(`add-to-${dayId}`).onclick = async () => {
     const s = document.getElementById(`select-${dayId}`);
-    const m = document.getElementById(`mult-${dayId}`);
     if (!s.value) return;
     if (!Array.isArray(currentPlan[dayId])) currentPlan[dayId] = [];
-    currentPlan[dayId].push({ rId: s.value, mult: parseInt(m.value) || 1 });
+    currentPlan[dayId].push({ rId: s.value, mult: 1 });
     await savePlan();
   };
 });
@@ -1889,7 +1926,7 @@ document.getElementById("btn-reset-plan").onclick = async () => {
   const entries = count === 1 ? "1 Eintrag wird" : `${count} Einträge werden`;
   if (!confirm(`Wochenplan wirklich leeren?\n\n${entries} für alle Nutzer entfernt. Deine Rezepte bleiben erhalten.`)) return;
   try {
-    await setDoc(doc(db, "weeklyPlan", "current"), {});
+    await setDoc(doc(db, "weeklyPlan", "current"), currentPlan.persons ? { persons: currentPlan.persons } : {});
     showToast("Wochenplan geleert!");
   } catch (err) {
     console.error(err);
@@ -1899,6 +1936,7 @@ document.getElementById("btn-reset-plan").onclick = async () => {
 
 function renderWeeklyPlanUI() {
   document.getElementById("btn-reset-plan").disabled = countPlanItems() === 0;
+  personsSelect.value = currentPlan.persons || "";
   let weeklyNut = { calories: 0, protein: 0, carbs: 0, fat: 0 };
   days.forEach(day => {
     const dayId = day.toLowerCase();
@@ -1914,35 +1952,64 @@ function renderWeeklyPlanUI() {
       if (!recipe) return;
       const rName = recipe.name || recipe.title || "Rezept";
       const li = document.createElement("div");
-      li.className = "flex justify-between items-center text-[10px] bg-white border p-1 rounded shadow-sm gap-1";
+      li.className = "text-[10px] bg-white border p-1 rounded shadow-sm";
+      // Nährwerte gelten pro Portion, die Bilanz also für eine Person
       const n = recipe.nutrition || {};
-      const cal = n.calories ? Math.round(n.calories * item.mult) : 0;
-      const pro = n.protein ? (n.protein * item.mult).toFixed(1) : 0;
-      const cb = n.carbs ? (n.carbs * item.mult).toFixed(1) : 0;
-      const ft = n.fat ? (n.fat * item.mult).toFixed(1) : 0;
-      
+      const cal = Math.round(n.calories || 0);
       dailyNut.calories += cal;
-      dailyNut.protein += parseFloat(pro);
-      dailyNut.carbs += parseFloat(cb);
-      dailyNut.fat += parseFloat(ft);
-      
+      dailyNut.protein += n.protein || 0;
+      dailyNut.carbs += n.carbs || 0;
+      dailyNut.fat += n.fat || 0;
+
+      const amounts = planAmounts(item, recipe, currentPlan.persons);
+      const count = amounts.portions ?? amounts.factor;
+      const head = document.createElement("div");
+      head.className = "flex justify-between items-start gap-1";
       const infoDiv = document.createElement("div");
-      infoDiv.className = "flex-1 cursor-pointer";
+      infoDiv.className = "flex-1 min-w-0 break-words hyphens-auto cursor-pointer";
       infoDiv.innerHTML = `
         <div class="font-semibold text-gray-700 hover:text-indigo-600"></div>
-        <div class="text-[8px] text-gray-400">${cal} kcal</div>`;
-      infoDiv.firstElementChild.textContent = `${item.mult}x ${rName}`;
-      infoDiv.onclick = () => showRecipeDetails(recipe);
-      li.appendChild(infoDiv);
-      
-      const btn = document.createElement("button");
-      btn.textContent = "−"; 
-      btn.className = "text-red-500 font-bold px-1 hover:text-red-700";
-      btn.onclick = async () => {
+        <div class="text-[8px] text-gray-500">${cal} kcal pro Portion</div>`;
+      infoDiv.firstElementChild.textContent = rName;
+      infoDiv.onclick = () => showRecipeDetails(recipe, amounts);
+      const removeBtn = document.createElement("button");
+      removeBtn.textContent = "✕";
+      removeBtn.setAttribute("aria-label", `${rName} aus dem Plan entfernen`);
+      removeBtn.className = "text-red-500 font-bold px-1 hover:text-red-700";
+      removeBtn.onclick = async () => {
         currentPlan[dayId].splice(idx, 1);
         await savePlan();
       };
-      li.appendChild(btn);
+      head.append(infoDiv, removeBtn);
+
+      const stepper = document.createElement("div");
+      stepper.className = "flex flex-wrap items-center gap-1 mt-1";
+      const stepButton = (label, title, next) => {
+        const btn = document.createElement("button");
+        btn.textContent = label;
+        btn.setAttribute("aria-label", `${title}: ${rName}`);
+        btn.className = "w-8 h-8 sm:w-6 sm:h-6 rounded bg-gray-200 hover:bg-gray-300 text-gray-700 text-xs font-bold disabled:opacity-40";
+        btn.disabled = next < 1;
+        btn.onclick = async () => {
+          currentPlan[dayId][idx] = withPortions(item, recipe, next, currentPlan.persons);
+          await savePlan();
+        };
+        return btn;
+      };
+      const countText = document.createElement("span");
+      countText.className = "font-semibold text-gray-700 text-center";
+      countText.textContent = amounts.portions ? portionText(count) : `${count}× Rezept`;
+      // Krumme Werte springen auf die nächste ganze Zahl
+      stepper.append(stepButton("−", "Weniger", Math.ceil(count) - 1), stepButton("+", "Mehr", Math.floor(count) + 1), countText);
+      li.append(head, stepper);
+
+      if (!amounts.portions) {
+        const hint = document.createElement("button");
+        hint.className = "mt-1 text-left text-indigo-700 underline";
+        hint.textContent = "Portionen eintragen";
+        hint.onclick = () => editRecipe(recipe);
+        li.appendChild(hint);
+      }
       listUI.appendChild(li);
     });
     
@@ -2165,6 +2232,7 @@ function editRecipe(recipe) {
   editedImage = recipe.image || null;
   setFormImage(editedImage);
   setImportedRecipe(null);
+  document.getElementById("servings").value = recipe.servings || "";
   document.getElementById("import-box").classList.add("hidden");
   document.getElementById("form-title").textContent = "Rezept bearbeiten";
   document.getElementById("title").value = recipe.name || recipe.title || "";
@@ -2315,6 +2383,10 @@ document.getElementById("assistant-reset").onclick = () => {
 };
 
 // EINKAUFSLISTE
+// Halbe Eier oder Dosen gibt es nicht zu kaufen. Der kleine Abzug fängt Rechenfehler wie 3,0000001 ab.
+const WHOLE_UNITS = new Set(["stücke", "dose", "pck.", "glas", "bund", "kugel", "würfel"]);
+const buyAmount = ({ amount, unit }) => WHOLE_UNITS.has(unit.toLowerCase().trim()) ? Math.ceil(amount - 0.001) : amount;
+
 async function generateShoppingList() {
   const display = document.getElementById("shopping-display");
   if (!display) return;
@@ -2336,9 +2408,11 @@ async function generateShoppingList() {
       const items = Array.isArray(plan[dayId]) ? plan[dayId] : [];
       items.forEach(item => {
         const recipe = allRecipes.find(r => r.id === item.rId);
-        recipe?.ingredients?.forEach(ing => {
+        if (!recipe) return;
+        const { factor } = planAmounts(item, recipe, plan.persons);
+        recipe.ingredients?.forEach(ing => {
           const key = `${ing.name.toLowerCase().trim()}_${ing.unit.toLowerCase().trim()}`;
-          const amount = (parseFloat(ing.amount) || 0) * item.mult;
+          const amount = (parseFloat(ing.amount) || 0) * factor;
           if (accumulated[key]) {
             accumulated[key].amount += amount;
           } else {
@@ -2348,7 +2422,7 @@ async function generateShoppingList() {
       });
     });
 
-    currentShoppingList = Object.values(accumulated);
+    currentShoppingList = Object.values(accumulated).map(item => ({ ...item, amount: buyAmount(item) }));
     if (currentShoppingList.length === 0) {
       display.innerHTML = "<p class='text-gray-400 text-sm italic'>Keine Zutaten im Wochenplan.</p>";
       document.getElementById("btn-bring").classList.add("hidden");
@@ -2555,12 +2629,15 @@ document.getElementById("save").addEventListener("click", async () => {
   const carbs = parseFloat(document.getElementById("carbs").value) || null;
   const fat = parseFloat(document.getElementById("fat").value) || null;
   
+  const servings = importedRecipe?.servings || parseFloat(document.getElementById("servings").value);
+
   const data = {
     name: title,
     ingredients: ingredients.map(ing => ({ ...ing, amount: roundAmount(ing.amount) })),
     steps: recipeSteps,
     nutrition: { calories, protein, carbs, fat },
-    ...(importedRecipe && { sourceUrl: importedRecipe.sourceUrl, servings: importedRecipe.servings }),
+    ...(importedRecipe && { sourceUrl: importedRecipe.sourceUrl }),
+    ...(servings > 0 && { servings }),
     ...(importedRecipe?.time && { time: importedRecipe.time }),
     updatedAt: serverTimestamp()
   };
@@ -2589,6 +2666,7 @@ document.getElementById("save").addEventListener("click", async () => {
       await updateDoc(doc(db, "recipes", recipeId), {
         ...data,
         image: image || deleteField(),
+        ...(!(servings > 0) && { servings: deleteField() }),
         authorId: auth.currentUser.uid
       });
       showToast("Rezept aktualisiert!");
