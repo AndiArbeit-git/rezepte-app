@@ -6,6 +6,6 @@ set -eu
 
 rm -rf dist
 mkdir dist
-cp app.js 404.html dist/
+cp app.js 404.html widget.js dist/
 sed "s/src=\"app\.js\"/src=\"app.js?v=$(date +%s)\"/" index.html > dist/index.html
 grep -q 'src="app.js?v=' dist/index.html

@@ -10,9 +10,10 @@
 <!-- Header -->
 <header class="bg-white border-b p-4 sticky top-0 z-50 shadow-sm">
 <div class="max-w-4xl mx-auto flex justify-between items-center relative">
-<h1 class="text-xl font-bold text-gray-800">🥗 Rezepte-Manager</h1>
+<h1 class="text-xl font-bold text-gray-800"><button id="nav-title" class="font-bold">🥗 Rezepte-Manager</button></h1>
 <button id="menu-btn" aria-label="Menü" class="hidden text-gray-600 text-2xl">☰</button>
 <div id="dropdown-menu" class="hidden absolute right-0 top-12 bg-white border shadow-xl rounded-xl p-2 w-48 space-y-1 z-50">
+<button id="nav-home" class="w-full text-left px-4 py-2 hover:bg-emerald-50 rounded-lg text-sm font-semibold">🏠 Übersicht</button>
 <button id="nav-create" class="w-full text-left px-4 py-2 hover:bg-emerald-50 rounded-lg text-sm font-semibold">✍ Rezept erstellen</button>
 <button id="nav-recipes" class="w-full text-left px-4 py-2 hover:bg-emerald-50 rounded-lg text-sm font-semibold">📚 Alle Rezepte</button>
 <button id="nav-assistant" class="w-full text-left px-4 py-2 hover:bg-emerald-50 rounded-lg text-sm font-semibold">💬 Was koche ich?</button>
@@ -33,6 +34,31 @@
 <button id="btn-login" class="hidden w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2.5 rounded-xl disabled:opacity-50">Mit Google anmelden</button>
 <button id="btn-login-retry" class="hidden w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2.5 rounded-xl">Erneut versuchen</button>
 <button id="btn-login-switch" class="hidden mt-3 text-sm text-indigo-700 font-semibold">Anderes Konto verwenden</button>
+</div>
+
+<!-- STARTSEITE: ÜBERSICHT ÜBER DIE LAUFENDE WOCHE -->
+<div id="view-home" class="hidden">
+<div class="grid md:grid-cols-2 gap-4 items-start">
+<section class="bg-white rounded-2xl shadow-xl p-5 border">
+<h2 class="text-xl font-bold text-gray-800">Heute</h2>
+<p id="home-date" class="text-sm text-gray-600 mb-3"></p>
+<div id="home-today" class="space-y-3"></div>
+<div class="grid grid-cols-2 gap-2 mt-4">
+<button id="home-assistant" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold text-sm py-3 px-2 rounded-xl">💬 Was koche ich?</button>
+<button id="home-shopping" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold text-sm py-3 px-2 rounded-xl">🛒 Einkaufsliste</button>
+</div>
+</section>
+<section class="bg-white rounded-2xl shadow-xl p-5 border">
+<div class="flex justify-between items-start gap-2 mb-3">
+<div>
+<h2 class="text-xl font-bold text-gray-800">Diese Woche</h2>
+<p id="home-range" class="text-sm text-gray-600"></p>
+</div>
+<button id="home-plan" class="flex-shrink-0 text-sm bg-indigo-100 hover:bg-indigo-200 text-indigo-800 px-4 py-2 rounded-full font-bold">Planen</button>
+</div>
+<div id="home-week" class="divide-y"></div>
+</section>
+</div>
 </div>
 
 <!-- 1. BILDSCHIRM: REZEPT ERSTELLEN / BEARBEITEN -->
@@ -217,6 +243,26 @@ Auch mit zusätzlicher Gar-, Kühl- oder Wartezeit
 Speichern und Listen abrufen
 </button>
 <p id="settings-status" role="status" class="text-sm text-center"></p>
+</div>
+<div class="border-t pt-4 mt-6">
+<h3 class="text-xl font-bold text-gray-800 mb-2">📱 iPhone-Widget</h3>
+<p class="text-xs text-gray-600 mb-3">Zeigt die laufende Woche auf dem Home-Bildschirm. Ein Tipp auf ein Gericht öffnet das Rezept. Führe die Schritte am iPhone aus.</p>
+<ol class="text-sm text-gray-700 list-decimal list-outside ml-5 space-y-2">
+<li>Installiere die kostenlose App <a href="https://apps.apple.com/de/app/scriptable/id1405459188" target="_blank" rel="noopener noreferrer" class="text-indigo-700 underline">Scriptable</a>.</li>
+<li>Erstelle hier deinen Code und kopiere ihn.
+<button id="btn-widget-create" class="mt-2 w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-xl disabled:opacity-50">Code erstellen</button>
+<div id="widget-code-box" class="hidden mt-2">
+<label for="widget-code" class="sr-only">Code für das Widget</label>
+<textarea id="widget-code" readonly rows="3" class="w-full px-2 py-1.5 border rounded-lg text-[10px] font-mono bg-gray-50"></textarea>
+<button id="btn-widget-copy" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-xl">Code kopieren</button>
+</div>
+<p id="widget-status" role="status" class="mt-1 text-sm"></p>
+</li>
+<li>Tippe in Scriptable oben rechts auf „+“, füge den Code ein und nenne das Skript „Wochenplan“.</li>
+<li>Halte den Home-Bildschirm gedrückt, füge ein mittleres oder großes Scriptable-Widget hinzu und wähle beim Bearbeiten „Wochenplan“ als Script.</li>
+</ol>
+<p class="text-xs text-gray-600 mt-3">Der Code enthält einen persönlichen Schlüssel, mit dem man nur die laufende Woche lesen kann. Gib ihn nicht weiter. Ein neuer Code macht den alten ungültig.</p>
+<button id="btn-widget-remove" class="mt-2 text-xs text-red-600 font-semibold py-1 disabled:opacity-50">Widget-Zugang entfernen</button>
 </div>
 <div id="invites-box" class="hidden border-t pt-4 mt-6">
 <h3 class="text-xl font-bold text-gray-800 mb-2">👥 Personen freischalten</h3>
