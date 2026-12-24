@@ -2131,7 +2131,7 @@ days.forEach((day, dayIndex) => {
   const div = document.createElement("div");
   div.className = "bg-gray-50 p-3 rounded-xl border border-gray-100 flex flex-col justify-between";
   div.innerHTML = `
-    <span class="font-bold text-gray-700 text-xs mb-1 block">${day} <span id="plan-date-${dayId}" class="font-normal text-gray-600 whitespace-nowrap"></span></span>
+    <span class="font-bold text-gray-700 text-xs mb-1 block">${day} <span id="plan-date-${dayId}" class="whitespace-nowrap lg:block"></span></span>
     <div id="plan-list-${dayId}" class="space-y-1.5 mb-2"></div>
     <div id="daily-nut-${dayId}" class="text-[9px] text-gray-500 border-t pt-1 mb-2"></div>
     <div class="flex gap-1 lg:flex-col">
@@ -2193,7 +2193,8 @@ function renderWeeklyPlanUI() {
     const dateUI = document.getElementById(`plan-date-${dayId}`);
     dateUI.textContent = shortDate(date) + (isToday ? " heute" : "");
     dateUI.classList.toggle("text-emerald-700", isToday);
-    dateUI.classList.toggle("font-bold", isToday);
+    dateUI.classList.toggle("text-gray-600", !isToday);
+    dateUI.classList.toggle("font-normal", !isToday);
     document.getElementById(`add-to-${dayId}`).disabled = !ready;
     const listUI = document.getElementById(`plan-list-${dayId}`);
     const nutUI = document.getElementById(`daily-nut-${dayId}`);
