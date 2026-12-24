@@ -177,7 +177,7 @@ async function loadRecipes(): Promise<AssistantRecipe[]> {
       calories: numeric(data.nutrition?.calories),
       protein: numeric(data.nutrition?.protein),
       carbs: numeric(data.nutrition?.carbs),
-      time: typeof data.time === "string" ? data.time.slice(0, 60) : "",
+      time: typeof data.time === "string" ? data.time.slice(0, 80) : "",
     };
   });
   cache = {version, recipes};
