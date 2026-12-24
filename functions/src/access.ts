@@ -9,6 +9,16 @@ import {encryptPassword} from "./passwordCrypto";
 const isOwner = (email: string) =>
   (process.env.OWNER_EMAILS ?? "").toLowerCase().split(",").includes(email);
 
+/**
+ * Prüft, ob ein Konto (noch) freigeschaltet ist.
+ * @param {string} email E-Mail-Adresse in Kleinbuchstaben
+ * @return {Promise<boolean>} true für Besitzer und eingeladene Personen
+ */
+export async function isAllowed(email: string): Promise<boolean> {
+  return isOwner(email) ||
+    (await getFirestore().collection("invites").doc(email).get()).exists;
+}
+
 export interface Member {
   uid: string;
   email: string;
@@ -26,16 +36,13 @@ export async function requireMember(request: CallableRequest): Promise<Member> {
     throw new HttpsError("unauthenticated", "Bitte melde dich zuerst an.");
   }
   const email = token.email.toLowerCase();
-  const owner = isOwner(email);
-  const allowed = token.email_verified && (owner ||
-    (await getFirestore().collection("invites").doc(email).get()).exists);
-  if (!allowed) {
+  if (!token.email_verified || !(await isAllowed(email))) {
     throw new HttpsError(
       "permission-denied",
       `Das Konto ${email} ist für diese App nicht freigeschaltet.`
     );
   }
-  return {uid: request.auth.uid, email, owner};
+  return {uid: request.auth.uid, email, owner: isOwner(email)};
 }
 
 /**

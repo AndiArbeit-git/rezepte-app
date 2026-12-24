@@ -214,3 +214,4 @@ export {claimAccess, manageInvites} from "./access";
 export {importRecipe} from "./importRecipe";
 export {deleteRecipeImage, uploadRecipeImage} from "./recipeImage";
 export {askAssistant} from "./assistant";
+export {manageWidgetKey, weekWidget} from "./widget";

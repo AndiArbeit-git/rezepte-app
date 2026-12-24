@@ -923,6 +923,7 @@ let editedImage = null; // Bild, das beim Öffnen zum Bearbeiten gespeichert war
 let newImage = null; // Neu ausgewähltes Bild als Data-URL, noch nicht hochgeladen
 let formSession = 0; // Zählt hoch, sobald das Formular ein anderes Rezept zeigt
 let userLists = [];
+let recipeLink = null; // Rezept aus der Adresse, das nach dem Laden geöffnet wird
 const days = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
 const dayIds = days.map(day => day.toLowerCase());
 
@@ -964,13 +965,14 @@ async function openApp(user) {
   if (auth.currentUser !== user) return;
   document.getElementById("settings-account").textContent = user.email;
   document.getElementById("menu-btn").classList.remove("hidden");
-  switchView("create");
+  switchView("home");
   startData();
   loadSettings();
   document.getElementById("invites-box").classList.toggle("hidden", !isOwner);
   if (isOwner) updateInvites();
 }
 
+recipeLink = readRecipeLink();
 onAuthStateChanged(auth, (user) => {
   if (user && !user.isAnonymous) openApp(user);
   else showLogin("Melde dich an, um deine Rezepte zu sehen.", ["btn-login"]);
@@ -1035,6 +1037,7 @@ async function runBulkImport() {
 const dropdownMenu = document.getElementById("dropdown-menu");
 const views = {
   login: document.getElementById("view-login"),
+  home: document.getElementById("view-home"),
   create: document.getElementById("view-create"),
   recipes: document.getElementById("view-recipes"),
   plan: document.getElementById("view-weekly-plan"),
@@ -1053,12 +1056,19 @@ function switchView(activeKey) {
     else views[key].classList.add("hidden");
   });
   dropdownMenu.classList.add("hidden");
+  if (activeKey !== "login" && activeKey !== "home") clearRecipeLink();
   if (activeKey === "shopping") {
     renderBringListSelect();
     generateShoppingList();
   }
 }
 
+const goHome = () => { if (auth.currentUser && views.login.classList.contains("hidden")) switchView("home"); };
+document.getElementById("nav-title").onclick = goHome;
+document.getElementById("nav-home").onclick = goHome;
+document.getElementById("home-assistant").onclick = () => switchView("assistant");
+document.getElementById("home-shopping").onclick = () => { showWeek(thisWeek()); switchView("shopping"); };
+document.getElementById("home-plan").onclick = () => { showWeek(thisWeek()); switchView("plan"); };
 document.getElementById("nav-create").onclick = () => { resetForm(); switchView("create"); };
 document.getElementById("nav-recipes").onclick = () => switchView("recipes");
 document.getElementById("nav-plan").onclick = () => switchView("plan");
@@ -1850,6 +1860,7 @@ function showRecipeDetails(recipe, { portions = recipe.servings, factor = 1 } = 
 
   detailOrigin = Object.keys(views).find(key => key !== "detail" && !views[key].classList.contains("hidden")) || detailOrigin;
   switchView("detail");
+  window.scrollTo(0, 0);
 }
 
 // WOCHEN
@@ -1942,14 +1953,144 @@ document.querySelectorAll(".week-nav").forEach(nav => {
 });
 
 function renderPlanViews() {
+  renderHome();
   renderWeekNavs();
   renderWeeklyPlanUI();
   if (!views.shopping.classList.contains("hidden")) generateShoppingList();
+  openLinkedRecipe();
 }
 
 // Nach Mitternacht oder am Montag stimmen "heute" und "Diese Woche" sonst nicht mehr
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && weekPlans) renderPlanViews();
+});
+
+// STARTSEITE
+// Zeigt immer die laufende Woche, egal welche Woche im Plan ausgewählt ist
+const plannedRecipes = (week, dayId) => dayItems(week, dayId)
+  .map(item => ({ item, recipe: allRecipes.find(r => r.id === item.rId) }))
+  .filter(({ recipe }) => recipe);
+
+function homeRecipe({ item, recipe }, isLarge) {
+  const amounts = planAmounts(item, recipe, planSettings?.persons);
+  const btn = document.createElement("button");
+  btn.className = isLarge
+    ? "block w-full text-left bg-gray-50 hover:bg-gray-100 border rounded-xl overflow-hidden"
+    : "flex w-full items-center gap-3 text-left rounded-lg p-1 hover:bg-gray-100";
+  btn.onclick = () => showRecipeDetails(recipe, amounts);
+  const imageClass = isLarge ? "w-full h-44" : "w-12 h-12 rounded-lg flex-shrink-0";
+  if (imageUrl(recipe)) {
+    const img = document.createElement("img");
+    img.src = imageUrl(recipe);
+    img.alt = "";
+    img.className = `${imageClass} object-cover bg-gray-200`;
+    btn.appendChild(img);
+  } else if (!isLarge) {
+    const placeholder = document.createElement("span");
+    placeholder.className = `${imageClass} flex items-center justify-center bg-gray-100 text-xl`;
+    placeholder.setAttribute("aria-hidden", "true");
+    placeholder.textContent = "🍽";
+    btn.appendChild(placeholder);
+  }
+  const text = document.createElement("span");
+  text.className = isLarge ? "block p-3" : "block min-w-0";
+  const name = document.createElement("span");
+  name.className = `block font-semibold text-gray-800 break-words ${isLarge ? "text-base" : "text-sm"}`;
+  name.textContent = recipe.name || recipe.title || "Rezept";
+  const facts = document.createElement("span");
+  facts.className = "block text-xs text-gray-600";
+  facts.textContent = [recipe.time && `⏱ ${recipe.time}`, amounts.portions && portionText(amounts.portions)].filter(Boolean).join(" · ");
+  text.append(name, facts);
+  btn.appendChild(text);
+  return btn;
+}
+
+function homeNote(text) {
+  const note = document.createElement("p");
+  note.className = "text-sm text-gray-600 py-2";
+  note.textContent = text;
+  return note;
+}
+
+function renderHome() {
+  const week = thisWeek();
+  const now = new Date();
+  const todayIndex = (now.getDay() + 6) % 7;
+  document.getElementById("home-date").textContent = now.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
+  document.getElementById("home-range").textContent = weekRange(week);
+  // Ein Rezept im Plan, das noch nicht geladen ist, darf nicht als "nichts geplant" erscheinen
+  const isLoaded = planReady() && (recipesComplete || dayIds.every(dayId => plannedRecipes(week, dayId).length === dayItems(week, dayId).length));
+  const today = plannedRecipes(week, dayIds[todayIndex]);
+  document.getElementById("home-today").replaceChildren(...(
+    recipeLink ? [homeNote("Rezept wird geöffnet...")]
+      : !isLoaded ? [homeNote("Lade...")]
+        : today.length === 0 ? [homeNote("Für heute ist nichts geplant.")]
+          : today.map(entry => homeRecipe(entry, true))));
+
+  document.getElementById("home-week").replaceChildren(...days.map((day, dayIndex) => {
+    const row = document.createElement("div");
+    const isToday = dayIndex === todayIndex;
+    row.className = `flex gap-3 py-2 px-2 ${isToday ? "bg-emerald-50 rounded-lg" : ""}`;
+    const label = document.createElement("div");
+    label.className = `w-12 flex-shrink-0 pt-1 text-sm ${isToday ? "text-emerald-800" : "text-gray-700"}`;
+    const name = document.createElement("abbr");
+    name.className = "block font-bold no-underline";
+    name.title = day;
+    name.textContent = day.slice(0, 2);
+    const date = document.createElement("span");
+    date.className = "text-xs";
+    date.textContent = isToday ? "heute" : shortDate(weekDate(week, dayIndex));
+    label.append(name, date);
+    const list = document.createElement("div");
+    list.className = `min-w-0 flex-1 space-y-1 ${dayIndex < todayIndex ? "opacity-60" : ""}`;
+    const planned = plannedRecipes(week, dayIds[dayIndex]);
+    list.append(...(planned.length > 0 ? planned.map(entry => homeRecipe(entry, false)) : [homeNote(isLoaded ? "Nichts geplant" : "Lade...")]));
+    row.append(label, list);
+    return row;
+  }));
+}
+
+// DIREKTLINK ZU EINEM REZEPT
+// "#rezept/<ID>/<Tag>" öffnet die Detailansicht, mit Tag in den Mengen aus dem Plan
+// der laufenden Woche. Das Widget (widget.js) verlinkt seine Gerichte so.
+function readRecipeLink() {
+  const [, id, dayId] = /^#rezept\/([^/]+)(?:\/([a-z]+))?$/.exec(location.hash) || [];
+  if (!id) return null;
+  try {
+    return { id: decodeURIComponent(id), dayId };
+  } catch {
+    return null; // Verstümmelter Link
+  }
+}
+
+function clearRecipeLink() {
+  if (!recipeLink) return;
+  recipeLink = null;
+  history.replaceState(null, "", location.pathname + location.search);
+}
+
+function openLinkedRecipe() {
+  if (!recipeLink || !views.login.classList.contains("hidden")) return;
+  const { id, dayId } = recipeLink;
+  const recipe = allRecipes.find(r => r.id === id);
+  if (!recipe) {
+    if (!recipesComplete) return; // Kommt vielleicht noch
+    clearRecipeLink();
+    switchView("home");
+    renderHome();
+    showToast("Dieses Rezept gibt es nicht mehr.");
+    return;
+  }
+  if (dayId && !planReady()) return;
+  const item = dayId && dayItems(thisWeek(), dayId).find(({ rId }) => rId === id);
+  switchView("home"); // "Zurück" führt zur Übersicht
+  showRecipeDetails(recipe, item ? planAmounts(item, recipe, planSettings?.persons) : undefined);
+  renderHome();
+}
+
+window.addEventListener("hashchange", () => {
+  recipeLink = readRecipeLink();
+  openLinkedRecipe();
 });
 
 // PORTIONEN IM WOCHENPLAN
@@ -2317,7 +2458,9 @@ function startData() {
       const count = (await getCountFromServer(recipesRef)).data().count;
       if (!stopped && count !== remainingRecipes().length) await loadAll();
     }
-    if (!stopped) recipesComplete = true;
+    if (stopped) return;
+    recipesComplete = true;
+    renderPlanViews();
   }
 
   syncRecipes().catch(fail);
@@ -2690,6 +2833,67 @@ async function loadSettings() {
     showSettingsStatus(`Fehler: ${err.message}`, true);
   }
 }
+
+// IPHONE-WIDGET
+// Setzt einen neuen Schlüssel in die Vorlage widget.js ein. Der Schlüssel ist nur
+// dieses eine Mal lesbar, gespeichert wird in Firestore nur sein Hash.
+function showWidgetStatus(message, isError = false) {
+  const status = document.getElementById("widget-status");
+  status.textContent = message;
+  status.className = `mt-1 text-sm ${isError ? "text-red-600" : "text-emerald-700"}`;
+}
+
+const widgetCode = document.getElementById("widget-code");
+const widgetCodeBox = document.getElementById("widget-code-box");
+
+document.getElementById("btn-widget-create").onclick = async (event) => {
+  const btn = event.currentTarget;
+  btn.disabled = true;
+  showWidgetStatus("Code wird erstellt...");
+  try {
+    const response = await fetch("widget.js");
+    if (!response.ok) throw new Error("Die Vorlage für das Widget wurde nicht gefunden.");
+    const template = await response.text();
+    const { data } = await httpsCallable(functions, "manageWidgetKey")({ action: "create" });
+    widgetCode.value = template.replace("__WIDGET_KEY__", data.key);
+    widgetCodeBox.classList.remove("hidden");
+    showWidgetStatus("Code erstellt. Jetzt kopieren.");
+  } catch (err) {
+    console.error(err);
+    showWidgetStatus(`Fehler: ${err.message}`, true);
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+document.getElementById("btn-widget-copy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(widgetCode.value);
+    showWidgetStatus("Kopiert. Weiter in Scriptable.");
+  } catch (err) {
+    console.error(err);
+    widgetCode.focus();
+    widgetCode.select();
+    showWidgetStatus("Bitte kopiere den markierten Code von Hand.", true);
+  }
+};
+
+document.getElementById("btn-widget-remove").onclick = async (event) => {
+  if (!confirm("Widget-Zugang entfernen?\n\nDein Widget zeigt dann keinen Wochenplan mehr, bis du einen neuen Code erstellst.")) return;
+  const btn = event.currentTarget;
+  btn.disabled = true;
+  try {
+    await httpsCallable(functions, "manageWidgetKey")({ action: "remove" });
+    widgetCode.value = "";
+    widgetCodeBox.classList.add("hidden");
+    showWidgetStatus("Der Zugang ist entfernt.");
+  } catch (err) {
+    console.error(err);
+    showWidgetStatus(`Fehler: ${err.message}`, true);
+  } finally {
+    btn.disabled = false;
+  }
+};
 
 // PERSONEN FREISCHALTEN (nur für den Besitzer sichtbar)
 async function updateInvites(change = {}) {
