@@ -1,5 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-import { getFirestore, collection, addDoc, onSnapshot, query, where, doc, setDoc, getDoc, getDocsFromServer, getCountFromServer, updateDoc, deleteField, arrayUnion, serverTimestamp, Timestamp, writeBatch } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+import { getFirestore, collection, addDoc, onSnapshot, query, where, doc, documentId, setDoc, getDoc, getDocsFromServer, getCountFromServer, updateDoc, deleteField, arrayUnion, serverTimestamp, Timestamp, writeBatch, runTransaction, deleteDoc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-functions.js";
 
@@ -914,7 +914,6 @@ const bulkRecipes = [
 let ingredients = [];
 let recipeSteps = [];
 let allRecipes = [];
-let currentPlan = {};
 let currentShoppingList = [];
 const checkedItems = new Set(); // Abgehakte Zutaten werden nicht an Bring! gesendet
 let editingRecipeId = null;
@@ -925,6 +924,7 @@ let newImage = null; // Neu ausgewähltes Bild als Data-URL, noch nicht hochgela
 let formSession = 0; // Zählt hoch, sobald das Formular ein anderes Rezept zeigt
 let userLists = [];
 const days = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
+const dayIds = days.map(day => day.toLowerCase());
 
 // ANMELDUNG
 // Rezepte und Wochenplan werden erst geladen, wenn das Konto freigeschaltet ist.
@@ -1053,7 +1053,10 @@ function switchView(activeKey) {
     else views[key].classList.add("hidden");
   });
   dropdownMenu.classList.add("hidden");
-  if (activeKey === "shopping") generateShoppingList();
+  if (activeKey === "shopping") {
+    renderBringListSelect();
+    generateShoppingList();
+  }
 }
 
 document.getElementById("nav-create").onclick = () => { resetForm(); switchView("create"); };
@@ -1849,8 +1852,108 @@ function showRecipeDetails(recipe, { portions = recipe.servings, factor = 1 } = 
   switchView("detail");
 }
 
+// WOCHEN
+// Jede Woche hat unter "weeklyPlan" ein eigenes Dokument, benannt nach ihrem Montag, etwa "2026-12-21".
+// In "current" steht die Personenzahl für alle Wochen. Dort lag früher auch der eine Plan ohne Datum.
+const PAST_WEEKS = 8; // So weit lässt sich zurückblättern, ältere Wochen werden nicht geladen
+const planSettingsRef = doc(db, "weeklyPlan", "current");
+const weekRef = (week) => doc(db, "weeklyPlan", week);
+let planSettings = null; // null, solange noch nichts geladen ist
+let weekPlans = null; // Pläne nach Montag
+let chosenWeek = null; // null zeigt immer die laufende Woche, auch wenn die App über Sonntag offen bleibt
+
+function weekDate(week, dayIndex = 0) {
+  const [year, month, day] = week.split("-").map(Number);
+  return new Date(year, month - 1, day + dayIndex);
+}
+
+function weekOf(date) {
+  const monday = new Date(date.getFullYear(), date.getMonth(), date.getDate() - (date.getDay() + 6) % 7);
+  return [monday.getFullYear(), monday.getMonth() + 1, monday.getDate()].map(n => String(n).padStart(2, "0")).join("-");
+}
+
+const thisWeek = () => weekOf(new Date());
+const shiftWeek = (week, count) => weekOf(weekDate(week, count * 7));
+const shownWeek = () => chosenWeek ?? thisWeek();
+const shortDate = (date) => date.toLocaleDateString("de-DE", { day: "numeric", month: "numeric" });
+const weekRange = (week) => `${shortDate(weekDate(week))} – ${shortDate(weekDate(week, 6))}${weekDate(week, 6).getFullYear()}`;
+
+function weekName(week) {
+  const distance = Math.round((weekDate(week) - weekDate(thisWeek())) / (7 * 24 * 60 * 60 * 1000));
+  const names = { "-1": "Letzte Woche", 0: "Diese Woche", 1: "Nächste Woche" };
+  return names[distance] || (distance < 0 ? `Vor ${-distance} Wochen` : `In ${distance} Wochen`);
+}
+
+function dayItems(week, dayId) {
+  const items = weekPlans?.get(week)?.[dayId];
+  return Array.isArray(items) ? items : [];
+}
+
+const hasUndatedPlan = (settings) => !settings.movedTo && dayIds.some(dayId => settings[dayId]?.length > 0);
+// Vorher würde eine Änderung einen Tag überschreiben, der noch gar nicht geladen ist
+const planReady = () => Boolean(planSettings && weekPlans && !hasUndatedPlan(planSettings));
+
+// Übernimmt den früheren Plan ohne Datum einmalig in die laufende Woche.
+// Das Original bleibt zur Sicherheit stehen, "movedTo" verhindert ein zweites Übernehmen.
+async function moveUndatedPlan() {
+  await runTransaction(db, async (transaction) => {
+    const old = (await transaction.get(planSettingsRef)).data() || {};
+    if (!hasUndatedPlan(old)) return;
+    const week = thisWeek();
+    const plan = (await transaction.get(weekRef(week))).data() || {};
+    dayIds.forEach(dayId => {
+      if (old[dayId]?.length > 0) plan[dayId] = [...(plan[dayId] || []), ...old[dayId]];
+    });
+    transaction.set(weekRef(week), plan);
+    transaction.update(planSettingsRef, { movedTo: week });
+  });
+}
+
+function showWeek(week) {
+  chosenWeek = week === thisWeek() ? null : week;
+  renderPlanViews();
+}
+
+// Wochenplan und Einkaufsliste zeigen immer dieselbe Woche
+function renderWeekNavs() {
+  const week = shownWeek();
+  document.querySelectorAll(".week-nav").forEach(nav => {
+    nav.querySelector(".week-name").textContent = weekName(week);
+    nav.querySelector(".week-range").textContent = weekRange(week);
+    nav.querySelector(".week-prev").disabled = week <= shiftWeek(thisWeek(), -PAST_WEEKS);
+    nav.querySelector(".week-today").classList.toggle("hidden", week === thisWeek());
+  });
+}
+
+document.querySelectorAll(".week-nav").forEach(nav => {
+  const arrow = "w-11 h-11 flex-shrink-0 rounded-lg bg-white border hover:bg-gray-100 text-gray-700 text-xl font-bold disabled:opacity-40";
+  nav.className += " flex items-center justify-between gap-2 mb-4 bg-gray-50 p-2 rounded-xl border border-gray-100";
+  nav.innerHTML = `
+    <button class="week-prev ${arrow}" aria-label="Vorherige Woche">‹</button>
+    <div class="text-center" aria-live="polite">
+      <div class="week-name font-bold text-gray-800 text-sm"></div>
+      <div class="week-range text-xs text-gray-600"></div>
+      <button class="week-today hidden text-xs text-indigo-700 underline py-1">Zu dieser Woche</button>
+    </div>
+    <button class="week-next ${arrow}" aria-label="Nächste Woche">›</button>`;
+  nav.querySelector(".week-prev").onclick = () => showWeek(shiftWeek(shownWeek(), -1));
+  nav.querySelector(".week-next").onclick = () => showWeek(shiftWeek(shownWeek(), 1));
+  nav.querySelector(".week-today").onclick = () => showWeek(thisWeek());
+});
+
+function renderPlanViews() {
+  renderWeekNavs();
+  renderWeeklyPlanUI();
+  if (!views.shopping.classList.contains("hidden")) generateShoppingList();
+}
+
+// Nach Mitternacht oder am Montag stimmen "heute" und "Diese Woche" sonst nicht mehr
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && weekPlans) renderPlanViews();
+});
+
 // PORTIONEN IM WOCHENPLAN
-// "persons" im Plan gilt für alle Gerichte, "portions" an einem Gericht nur für dieses.
+// "persons" gilt für alle Gerichte, "portions" an einem Gericht nur für dieses.
 // "mult" vervielfacht das ganze Rezept. Das nutzen frühere Einträge und Rezepte ohne Portionsangabe.
 const MAX_PERSONS = 12;
 const BATCH_SERVINGS = 6; // Darüber zählt "servings" meist Stücke oder Scheiben, nicht Esser
@@ -1877,19 +1980,17 @@ for (let count = 1; count <= MAX_PERSONS; count++) {
   personsSelect.add(new Option(`${count} ${count === 1 ? "Person" : "Personen"}`, count));
 }
 personsSelect.onchange = async () => {
-  if (personsSelect.value) currentPlan.persons = Number(personsSelect.value);
-  else delete currentPlan.persons;
-  await savePlan();
+  await savePlan(planSettingsRef, { persons: Number(personsSelect.value) || deleteField() });
 };
 
 // WOCHENPLAN RENDERN
 const grid = document.getElementById("weeks-grid");
-days.forEach(day => {
-  const dayId = day.toLowerCase();
+days.forEach((day, dayIndex) => {
+  const dayId = dayIds[dayIndex];
   const div = document.createElement("div");
   div.className = "bg-gray-50 p-3 rounded-xl border border-gray-100 flex flex-col justify-between";
   div.innerHTML = `
-    <span class="font-bold text-gray-700 text-xs mb-1 block">${day}</span>
+    <span class="font-bold text-gray-700 text-xs mb-1 block">${day} <span id="plan-date-${dayId}" class="font-normal text-gray-600 whitespace-nowrap"></span></span>
     <div id="plan-list-${dayId}" class="space-y-1.5 mb-2"></div>
     <div id="daily-nut-${dayId}" class="text-[9px] text-gray-500 border-t pt-1 mb-2"></div>
     <div class="flex gap-1 lg:flex-col">
@@ -1901,51 +2002,64 @@ days.forEach(day => {
 
   document.getElementById(`add-to-${dayId}`).onclick = async () => {
     const s = document.getElementById(`select-${dayId}`);
-    if (!s.value) return;
-    if (!Array.isArray(currentPlan[dayId])) currentPlan[dayId] = [];
-    currentPlan[dayId].push({ rId: s.value, mult: 1 });
-    await savePlan();
+    if (s.value) await addToPlan(shownWeek(), dayId, s.value);
   };
 });
 
-async function savePlan() {
+async function savePlan(ref, changes) {
   try {
-    await setDoc(doc(db, "weeklyPlan", "current"), currentPlan);
+    await setDoc(ref, changes, { merge: true });
     showToast(`Wochenplan aktualisiert!`);
   } catch (err) { console.error(err); }
 }
 
-function countPlanItems() {
-  return Object.values(currentPlan).reduce((sum, items) => sum + (Array.isArray(items) ? items.length : 0), 0);
+const saveDay = (week, dayId, items) => savePlan(weekRef(week), { [dayId]: items });
+
+async function addToPlan(week, dayId, rId) {
+  if (!planReady()) return alert("Der Wochenplan wird noch geladen. Bitte versuche es gleich noch einmal.");
+  await saveDay(week, dayId, [...dayItems(week, dayId), { rId, mult: 1 }]);
 }
 
-// WOCHENPLAN ZURÜCKSETZEN (Der Plan ist für alle Nutzer derselbe, Rezepte bleiben erhalten)
+const countPlanItems = (week) => dayIds.reduce((sum, dayId) => sum + dayItems(week, dayId).length, 0);
+
+// WOCHE LEEREN (Der Plan ist für alle Nutzer derselbe, Rezepte bleiben erhalten)
 document.getElementById("btn-reset-plan").onclick = async () => {
-  const count = countPlanItems();
+  const week = shownWeek();
+  const count = countPlanItems(week);
   if (count === 0) return;
   const entries = count === 1 ? "1 Eintrag wird" : `${count} Einträge werden`;
-  if (!confirm(`Wochenplan wirklich leeren?\n\n${entries} für alle Nutzer entfernt. Deine Rezepte bleiben erhalten.`)) return;
+  if (!confirm(`${weekName(week)} (${weekRange(week)}) wirklich leeren?\n\n${entries} für alle Nutzer entfernt. Deine Rezepte bleiben erhalten.`)) return;
   try {
-    await setDoc(doc(db, "weeklyPlan", "current"), currentPlan.persons ? { persons: currentPlan.persons } : {});
-    showToast("Wochenplan geleert!");
+    await deleteDoc(weekRef(week));
+    showToast("Woche geleert!");
   } catch (err) {
     console.error(err);
-    alert("Der Wochenplan konnte nicht geleert werden!");
+    alert("Die Woche konnte nicht geleert werden!");
   }
 };
 
 function renderWeeklyPlanUI() {
-  document.getElementById("btn-reset-plan").disabled = countPlanItems() === 0;
-  personsSelect.value = currentPlan.persons || "";
+  const week = shownWeek();
+  const ready = planReady();
+  const persons = planSettings?.persons;
+  document.getElementById("btn-reset-plan").disabled = !ready || countPlanItems(week) === 0;
+  personsSelect.disabled = !ready;
+  personsSelect.value = persons || "";
   let weeklyNut = { calories: 0, protein: 0, carbs: 0, fat: 0 };
-  days.forEach(day => {
-    const dayId = day.toLowerCase();
+  dayIds.forEach((dayId, dayIndex) => {
+    const date = weekDate(week, dayIndex);
+    const isToday = date.toDateString() === new Date().toDateString();
+    const dateUI = document.getElementById(`plan-date-${dayId}`);
+    dateUI.textContent = shortDate(date) + (isToday ? " heute" : "");
+    dateUI.classList.toggle("text-emerald-700", isToday);
+    dateUI.classList.toggle("font-bold", isToday);
+    document.getElementById(`add-to-${dayId}`).disabled = !ready;
     const listUI = document.getElementById(`plan-list-${dayId}`);
     const nutUI = document.getElementById(`daily-nut-${dayId}`);
     if (!listUI || !nutUI) return;
     listUI.innerHTML = "";
     let dailyNut = { calories: 0, protein: 0, carbs: 0, fat: 0 };
-    const planItems = Array.isArray(currentPlan[dayId]) ? currentPlan[dayId] : [];
+    const planItems = dayItems(week, dayId);
     
     planItems.forEach((item, idx) => {
       const recipe = allRecipes.find(r => r.id === item.rId);
@@ -1961,7 +2075,7 @@ function renderWeeklyPlanUI() {
       dailyNut.carbs += n.carbs || 0;
       dailyNut.fat += n.fat || 0;
 
-      const amounts = planAmounts(item, recipe, currentPlan.persons);
+      const amounts = planAmounts(item, recipe, persons);
       const count = amounts.portions ?? amounts.factor;
       const head = document.createElement("div");
       head.className = "flex justify-between items-start gap-1";
@@ -1977,8 +2091,7 @@ function renderWeeklyPlanUI() {
       removeBtn.setAttribute("aria-label", `${rName} aus dem Plan entfernen`);
       removeBtn.className = "text-red-500 font-bold px-1 hover:text-red-700";
       removeBtn.onclick = async () => {
-        currentPlan[dayId].splice(idx, 1);
-        await savePlan();
+        await saveDay(week, dayId, planItems.filter((_, i) => i !== idx));
       };
       head.append(infoDiv, removeBtn);
 
@@ -1991,8 +2104,7 @@ function renderWeeklyPlanUI() {
         btn.className = "w-8 h-8 sm:w-6 sm:h-6 rounded bg-gray-200 hover:bg-gray-300 text-gray-700 text-xs font-bold disabled:opacity-40";
         btn.disabled = next < 1;
         btn.onclick = async () => {
-          currentPlan[dayId][idx] = withPortions(item, recipe, next, currentPlan.persons);
-          await savePlan();
+          await saveDay(week, dayId, planItems.map((other, i) => i === idx ? withPortions(item, recipe, next, persons) : other));
         };
         return btn;
       };
@@ -2113,7 +2225,7 @@ function showRecipes() {
     allRecipes.forEach(r => select.add(new Option(r.name || r.title, r.id)));
     select.value = currentVal;
   });
-  renderWeeklyPlanUI();
+  renderPlanViews();
 }
 
 function startData() {
@@ -2208,9 +2320,18 @@ function startData() {
   }
 
   syncRecipes().catch(fail);
-  stops.push(onSnapshot(doc(db, "weeklyPlan", "current"), (docSnap) => {
-    currentPlan = docSnap.exists() ? docSnap.data() : {};
-    renderWeeklyPlanUI();
+  planSettings = null;
+  weekPlans = null;
+  stops.push(onSnapshot(planSettingsRef, (docSnap) => {
+    planSettings = docSnap.data() || {};
+    if (hasUndatedPlan(planSettings)) moveUndatedPlan().catch(fail);
+    renderPlanViews();
+  }, fail));
+  // Nur die Wochen, denn "current" und "deletedRecipes" kommen in der Sortierung nach den Ziffern
+  const weeks = query(collection(db, "weeklyPlan"), where(documentId(), ">=", shiftWeek(thisWeek(), -PAST_WEEKS)), where(documentId(), "<", "a"));
+  stops.push(onSnapshot(weeks, (snapshot) => {
+    weekPlans = new Map(snapshot.docs.map(snap => [snap.id, snap.data()]));
+    renderPlanViews();
   }, fail));
 }
 
@@ -2318,14 +2439,17 @@ function addSuggestionCard(recipe, reason) {
   day.className = "min-w-0 flex-1 px-2 border rounded-lg text-xs bg-white";
   day.setAttribute("aria-label", "In den Wochenplan übernehmen");
   day.add(new Option("In den Wochenplan...", ""));
-  days.forEach(name => day.add(new Option(name, name.toLowerCase())));
+  [thisWeek(), shiftWeek(thisWeek(), 1)].forEach(week => {
+    const group = document.createElement("optgroup");
+    group.label = weekName(week);
+    days.forEach((name, i) => group.append(new Option(`${name} ${shortDate(weekDate(week, i))}`, `${week} ${dayIds[i]}`)));
+    day.add(group);
+  });
   day.onchange = async () => {
-    const dayId = day.value;
-    if (!dayId) return;
+    if (!day.value) return;
+    const [week, dayId] = day.value.split(" ");
     day.value = "";
-    if (!Array.isArray(currentPlan[dayId])) currentPlan[dayId] = [];
-    currentPlan[dayId].push({ rId: recipe.id, mult: 1 });
-    await savePlan();
+    await addToPlan(week, dayId, recipe.id);
   };
   actions.append(show, day);
   card.append(title, facts, why, actions);
@@ -2387,71 +2511,59 @@ document.getElementById("assistant-reset").onclick = () => {
 const WHOLE_UNITS = new Set(["stücke", "dose", "pck.", "glas", "bund", "kugel", "würfel"]);
 const buyAmount = ({ amount, unit }) => WHOLE_UNITS.has(unit.toLowerCase().trim()) ? Math.ceil(amount - 0.001) : amount;
 
-async function generateShoppingList() {
+const checkKey = (item) => `${item.week} ${item.key}`; // Abgehaktes gilt nur für die jeweilige Woche
+
+function generateShoppingList() {
   const display = document.getElementById("shopping-display");
-  if (!display) return;
-  renderBringListSelect();
-  display.innerHTML = "<p class='text-gray-400 text-sm italic'>Lade...</p>";
-  try {
-    const docSnap = await getDoc(doc(db, "weeklyPlan", "current"));
-    if (!docSnap.exists()) {
-      currentShoppingList = [];
-      display.innerHTML = "<p class='text-gray-400 text-sm italic'>Wochenplan leer.</p>";
-      document.getElementById("btn-bring").classList.add("hidden");
-      return;
-    }
-    const plan = docSnap.data();
-    const accumulated = {};
-    
-    days.forEach(day => {
-      const dayId = day.toLowerCase();
-      const items = Array.isArray(plan[dayId]) ? plan[dayId] : [];
-      items.forEach(item => {
-        const recipe = allRecipes.find(r => r.id === item.rId);
-        if (!recipe) return;
-        const { factor } = planAmounts(item, recipe, plan.persons);
-        recipe.ingredients?.forEach(ing => {
-          const key = `${ing.name.toLowerCase().trim()}_${ing.unit.toLowerCase().trim()}`;
-          const amount = (parseFloat(ing.amount) || 0) * factor;
-          if (accumulated[key]) {
-            accumulated[key].amount += amount;
-          } else {
-            accumulated[key] = { key, name: ing.name, amount, unit: ing.unit };
-          }
-        });
+  const week = shownWeek();
+  const accumulated = {};
+  dayIds.forEach(dayId => {
+    dayItems(week, dayId).forEach(item => {
+      const recipe = allRecipes.find(r => r.id === item.rId);
+      if (!recipe) return;
+      const { factor } = planAmounts(item, recipe, planSettings?.persons);
+      recipe.ingredients?.forEach(ing => {
+        const key = `${ing.name.toLowerCase().trim()}_${ing.unit.toLowerCase().trim()}`;
+        const amount = (parseFloat(ing.amount) || 0) * factor;
+        if (accumulated[key]) {
+          accumulated[key].amount += amount;
+        } else {
+          accumulated[key] = { week, key, name: ing.name, amount, unit: ing.unit };
+        }
       });
     });
+  });
 
-    currentShoppingList = Object.values(accumulated).map(item => ({ ...item, amount: buyAmount(item) }));
-    if (currentShoppingList.length === 0) {
-      display.innerHTML = "<p class='text-gray-400 text-sm italic'>Keine Zutaten im Wochenplan.</p>";
-      document.getElementById("btn-bring").classList.add("hidden");
-      return;
-    }
+  // Vor dem Laden ist die Liste leer, damit nichts Unvollständiges an Bring! geht
+  currentShoppingList = planReady() ? Object.values(accumulated).map(item => ({ ...item, amount: buyAmount(item) })) : [];
+  document.getElementById("btn-bring").classList.toggle("hidden", currentShoppingList.length === 0);
+  if (currentShoppingList.length === 0) {
+    const message = planReady() ? "Für diese Woche ist noch nichts geplant." : "Lade...";
+    display.innerHTML = `<p class='text-gray-500 text-sm italic'>${message}</p>`;
+    return;
+  }
 
-    display.innerHTML = "";
-    currentShoppingList.forEach(item => {
-      const row = document.createElement("label");
-      row.className = "flex items-center gap-2 p-2 hover:bg-gray-50 rounded-lg text-sm text-gray-700 border-b cursor-pointer";
-      const checkbox = document.createElement("input");
-      checkbox.type = "checkbox";
-      checkbox.className = "w-4 h-4 text-emerald-600 border-gray-300 rounded";
-      checkbox.checked = checkedItems.has(item.key);
-      const text = document.createElement("span");
-      const amount = document.createElement("b");
-      amount.textContent = item.amount > 0 ? `${Number(item.amount.toFixed(1))} ${item.unit}` : "";
-      text.append(amount, ` ${item.name}`);
+  display.innerHTML = "";
+  currentShoppingList.forEach(item => {
+    const row = document.createElement("label");
+    row.className = "flex items-center gap-2 p-2 hover:bg-gray-50 rounded-lg text-sm text-gray-700 border-b cursor-pointer";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.className = "w-4 h-4 text-emerald-600 border-gray-300 rounded";
+    checkbox.checked = checkedItems.has(checkKey(item));
+    const text = document.createElement("span");
+    const amount = document.createElement("b");
+    amount.textContent = item.amount > 0 ? `${Number(item.amount.toFixed(1))} ${item.unit}` : "";
+    text.append(amount, ` ${item.name}`);
+    text.classList.toggle("line-through", checkbox.checked);
+    checkbox.onchange = () => {
+      if (checkbox.checked) checkedItems.add(checkKey(item));
+      else checkedItems.delete(checkKey(item));
       text.classList.toggle("line-through", checkbox.checked);
-      checkbox.onchange = () => {
-        if (checkbox.checked) checkedItems.add(item.key);
-        else checkedItems.delete(item.key);
-        text.classList.toggle("line-through", checkbox.checked);
-      };
-      row.append(checkbox, text);
-      display.appendChild(row);
-    });
-    document.getElementById("btn-bring").classList.remove("hidden");
-  } catch (err) { console.error(err); }
+    };
+    row.append(checkbox, text);
+    display.appendChild(row);
+  });
 }
 
 document.getElementById("btn-generate").onclick = generateShoppingList;
@@ -2461,7 +2573,7 @@ document.getElementById("btn-bring").onclick = async () => {
   try {
     if (currentShoppingList.length === 0) return alert("Einkaufsliste ist leer!");
     const toSend = currentShoppingList
-      .filter(item => !checkedItems.has(item.key))
+      .filter(item => !checkedItems.has(checkKey(item)))
       .map(({ name, amount, unit }) => ({ name, amount, unit }));
     if (toSend.length === 0) return alert("Alle Zutaten sind abgehakt, es gibt nichts zu senden.");
     btn.disabled = true;
