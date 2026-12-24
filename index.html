@@ -96,6 +96,11 @@
 <button id="add-ing" class="bg-emerald-600 text-white w-8 h-8 flex items-center justify-center rounded-lg text-sm font-bold flex-shrink-0">+</button>
 </div>
 <ul id="list" class="mt-3 space-y-1.5"></ul>
+<label id="servings-row" class="mt-3 flex items-center gap-2 text-xs text-gray-700">
+<span class="font-semibold">Zutaten für</span>
+<input type="number" id="servings" min="1" placeholder="?" class="w-14 px-1 py-1 border rounded-lg text-xs text-center bg-white">
+<span class="font-semibold">Portionen</span>
+</label>
 </div>
 
 <!-- Arbeitsschritte Sektion -->
@@ -158,9 +163,16 @@ Auch mit zusätzlicher Gar-, Kühl- oder Wartezeit
 <span>📅 Wochenplanung</span>
 <button id="btn-reset-plan" disabled class="text-xs bg-red-100 text-red-800 px-3.5 py-1.5 rounded-full font-bold hover:bg-red-200 transition-all disabled:opacity-40 disabled:pointer-events-none">Plan leeren</button>
 </h3>
+<div class="mb-4 bg-emerald-50 p-4 rounded-xl border border-emerald-100 text-sm text-gray-700">
+<label class="flex items-center gap-2 font-semibold">Ich koche für
+<select id="plan-persons" class="px-2 py-1.5 border rounded-lg bg-white text-base sm:text-sm font-normal"><option value="">wie im Rezept</option></select>
+</label>
+<p class="mt-2 text-xs text-gray-600">Die Einkaufsliste rechnet die Mengen um. Einzelne Gerichte änderst du mit − und +. Rezepte für mehr als 6 Portionen, etwa Brot oder Gebäck, bleiben ganz, bis du sie selbst änderst.</p>
+</div>
 <div id="weeks-grid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4"></div>
 <div class="mt-8 bg-indigo-50 p-6 rounded-2xl border border-indigo-100 text-indigo-900">
-<h4 class="font-bold text-base mb-3">📊 Wöchentliche Gesamt-Nährwertbilanz</h4>
+<h4 class="font-bold text-base mb-3">📊 Nährwerte der Woche pro Person</h4>
+<p class="text-xs mb-3">Gerechnet mit einer Portion von jedem Gericht.</p>
 <div id="weekly-nut-total" class="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm font-semibold"></div>
 </div>
 </div>
@@ -224,11 +236,12 @@ Speichern und Listen abrufen
 <h3 id="detail-title" class="text-xl font-bold text-gray-800 mb-2"></h3>
 <div id="detail-nutrition" class="text-xs text-gray-500 mb-4"></div>
 <div class="mb-4">
-<h4 class="font-bold text-sm text-emerald-800 mb-1">Zutaten:</h4>
+<h4 id="detail-ingredients-title" class="font-bold text-sm text-emerald-800 mb-1">Zutaten:</h4>
 <ul id="detail-ingredients" class="text-xs text-gray-600 list-disc list-inside space-y-1 bg-emerald-50 p-3 rounded-xl"></ul>
 </div>
 <div>
 <h4 class="font-bold text-sm text-amber-800 mb-1">Arbeitsschritte:</h4>
+<p id="detail-steps-note" class="hidden mb-1 text-xs text-gray-600"></p>
 <ol id="detail-steps" class="text-xs text-gray-700 list-decimal list-inside space-y-2 bg-amber-50 p-3 rounded-xl border border-amber-100"></ol>
 </div>
 <div id="detail-page" class="hidden mt-4">
