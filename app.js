@@ -1047,6 +1047,7 @@ const views = {
   assistant: document.getElementById("view-assistant")
 };
 const planDialog = document.getElementById("plan-dialog");
+const cookDialog = document.getElementById("cook-dialog");
 const pickerDialog = document.getElementById("picker-dialog");
 let detailOrigin = "plan"; // Ansicht, zu der "Zurück" in den Rezept-Details führt
 
@@ -1061,6 +1062,7 @@ function switchView(activeKey) {
   // Ein Direktlink kann die Ansicht wechseln, während eine Auswahl offen ist
   planDialog.close();
   pickerDialog.close();
+  cookDialog.close();
   if (activeKey !== "login" && activeKey !== "home") clearRecipeLink();
   if (activeKey === "shopping") {
     renderBringListSelect();
@@ -1910,11 +1912,109 @@ function showRecipeDetails(recipe, { portions = recipe.servings, factor = 1 } = 
   } else {
     stepsUI.innerHTML = "<p class='italic text-gray-400'>Keine Arbeitsschritte hinterlegt.</p>";
   }
+  cookRecipe = recipe;
+  renderCookButton();
 
   detailOrigin = Object.keys(views).find(key => key !== "detail" && !views[key].classList.contains("hidden")) || detailOrigin;
   switchView("detail");
   window.scrollTo(0, 0);
 }
+
+// KOCHMODUS
+// Zeigt das Rezept aus der Detailansicht bildschirmfüllend, einen Arbeitsschritt nach dem anderen.
+let cookRecipe = null;
+const cookSteps = new Map(); // Angefangene Rezepte (ID) und ihr Schritt, auch für mehrere Gerichte nebeneinander
+let wakeLock = null;
+
+const cookStep = () => Math.min(cookSteps.get(cookRecipe.id) || 0, cookRecipe.steps.length - 1);
+
+function renderCookButton() {
+  const btn = document.getElementById("detail-cook");
+  const hasSteps = cookRecipe.steps?.length > 0;
+  btn.classList.toggle("hidden", !hasSteps);
+  if (hasSteps) btn.textContent = cookStep() > 0 ? `👩‍🍳 Weiterkochen ab Schritt ${cookStep() + 1}` : "👩‍🍳 Kochmodus starten";
+}
+
+function renderCookStep() {
+  const step = cookStep();
+  const count = cookRecipe.steps.length;
+  document.getElementById("cook-count").textContent = `Schritt ${step + 1} von ${count}`;
+  document.getElementById("cook-text").textContent = cookRecipe.steps[step];
+  document.getElementById("cook-progress").replaceChildren(...cookRecipe.steps.map((_, i) => {
+    const bar = document.createElement("span");
+    bar.className = `h-1.5 flex-1 rounded-full ${i <= step ? "bg-emerald-600" : "bg-gray-200"}`;
+    return bar;
+  }));
+  document.getElementById("cook-prev").disabled = step === 0;
+  document.getElementById("cook-next").textContent = step === count - 1 ? "✓ Fertig" : "Weiter →";
+  document.getElementById("cook-scroll").scrollTop = 0;
+}
+
+function openCookMode() {
+  document.getElementById("cook-title").textContent = document.getElementById("detail-title").textContent;
+  // Zutaten und Hinweis stehen schon mit den richtigen Mengen in der Detailansicht
+  const ingredientItems = document.getElementById("detail-ingredients").cloneNode(true).children;
+  document.getElementById("cook-ingredients-box").classList.toggle("hidden", ingredientItems.length === 0);
+  document.getElementById("cook-ingredients-box").open = false;
+  document.getElementById("cook-ingredients").replaceChildren(...ingredientItems);
+  document.getElementById("cook-ingredients-title").textContent = document.getElementById("detail-ingredients-title").textContent.replace(/:$/, "");
+  const note = document.getElementById("detail-steps-note");
+  document.getElementById("cook-note").textContent = note.textContent;
+  document.getElementById("cook-note").classList.toggle("hidden", note.classList.contains("hidden"));
+  cookDialog.showModal();
+  renderCookStep();
+  keepScreenOn();
+}
+
+function moveCookStep(offset) {
+  const step = cookStep() + offset;
+  if (step < 0) return;
+  if (step >= cookRecipe.steps.length) {
+    cookSteps.delete(cookRecipe.id);
+    cookDialog.close();
+    return;
+  }
+  cookSteps.set(cookRecipe.id, step);
+  renderCookStep();
+}
+
+// Der Bildschirm soll beim Kochen nicht ausgehen. Ältere Browser können das nicht,
+// und im Stromsparmodus lehnt das Gerät es ab. Der Kochmodus geht auch ohne.
+async function keepScreenOn() {
+  try {
+    const lock = await navigator.wakeLock?.request("screen");
+    if (!lock) return;
+    wakeLock?.release();
+    wakeLock = lock;
+    if (!cookDialog.open) releaseScreen(); // Inzwischen schon geschlossen
+  } catch (err) {
+    console.warn("Bildschirm bleibt nicht an:", err);
+  }
+}
+
+function releaseScreen() {
+  wakeLock?.release();
+  wakeLock = null;
+}
+
+document.getElementById("detail-cook").onclick = openCookMode;
+document.getElementById("cook-close").onclick = () => cookDialog.close();
+document.getElementById("cook-prev").onclick = () => moveCookStep(-1);
+document.getElementById("cook-next").onclick = () => moveCookStep(1);
+cookDialog.addEventListener("close", () => {
+  releaseScreen();
+  renderCookButton();
+});
+// Beim Wechsel in eine andere App gibt der Browser die Sperre selbst frei
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && cookDialog.open) keepScreenOn();
+});
+document.addEventListener("keydown", (e) => {
+  if (!cookDialog.open || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.key === "ArrowLeft") moveCookStep(-1);
+  // Die Taste soll den Kochmodus am Ende nicht versehentlich beenden
+  if (e.key === "ArrowRight" && cookStep() < cookRecipe.steps.length - 1) moveCookStep(1);
+});
 
 // WOCHEN
 // Jede Woche hat unter "weeklyPlan" ein eigenes Dokument, benannt nach ihrem Montag, etwa "2026-12-21".
