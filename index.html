@@ -283,6 +283,7 @@ Speichern und Listen abrufen
 <img id="detail-image" alt="" class="hidden w-full max-h-80 object-cover rounded-xl mb-4">
 <h3 id="detail-title" class="text-xl font-bold text-gray-800 mb-2"></h3>
 <div id="detail-nutrition" class="text-xs text-gray-500 mb-4"></div>
+<button id="detail-cook" class="hidden w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl mb-4"></button>
 <div class="mb-4">
 <h4 id="detail-ingredients-title" class="font-bold text-sm text-emerald-800 mb-1">Zutaten:</h4>
 <ul id="detail-ingredients" class="text-xs text-gray-600 list-disc list-inside space-y-1 bg-emerald-50 p-3 rounded-xl"></ul>
@@ -334,6 +335,38 @@ Speichern und Listen abrufen
 </div>
 <div class="week-nav"></div>
 <div id="plan-dialog-days" class="space-y-1.5"></div>
+</dialog>
+
+<!-- KOCHMODUS: SCHRITT FÜR SCHRITT DURCH DIE ZUBEREITUNG -->
+<dialog id="cook-dialog" aria-labelledby="cook-title" class="m-0 w-full h-full max-w-none max-h-none bg-white flex-col open:flex">
+<header class="border-b px-4 pt-3 pb-4">
+<div class="max-w-2xl mx-auto">
+<div class="flex justify-between items-center gap-2">
+<h3 id="cook-title" class="min-w-0 truncate font-bold text-gray-800"></h3>
+<button id="cook-close" aria-label="Kochmodus schließen" class="flex-shrink-0 w-11 h-11 -mr-2 text-gray-600 text-xl">✕</button>
+</div>
+<div id="cook-progress" aria-hidden="true" class="flex gap-1 mt-1"></div>
+</div>
+</header>
+<div id="cook-scroll" class="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-6">
+<div class="max-w-2xl mx-auto">
+<div aria-live="polite">
+<p id="cook-count" class="text-sm font-bold text-amber-800 mb-2"></p>
+<p id="cook-text" class="text-2xl leading-relaxed text-gray-900 whitespace-pre-line break-words"></p>
+</div>
+<p id="cook-note" class="mt-4 text-sm text-gray-600"></p>
+<details id="cook-ingredients-box" class="mt-8 bg-emerald-50 rounded-xl border border-emerald-100">
+<summary id="cook-ingredients-title" class="px-4 py-3 font-bold text-emerald-800 cursor-pointer"></summary>
+<ul id="cook-ingredients" class="px-4 pb-4 text-base text-gray-700 list-disc list-inside space-y-1"></ul>
+</details>
+</div>
+</div>
+<footer class="border-t px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+<div class="max-w-2xl mx-auto grid grid-cols-2 gap-3">
+<button id="cook-prev" class="bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold text-lg py-4 rounded-xl disabled:opacity-40 disabled:pointer-events-none">← Zurück</button>
+<button id="cook-next" autofocus class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-lg py-4 rounded-xl"></button>
+</div>
+</footer>
 </dialog>
 
 <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 bg-gray-900 text-white px-6 py-3 rounded-full shadow-2xl flex items-center gap-2 transform translate-y-20 opacity-0 transition-all duration-300 pointer-events-none">
