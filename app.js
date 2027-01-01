@@ -1048,6 +1048,7 @@ const views = {
 };
 const planDialog = document.getElementById("plan-dialog");
 const cookDialog = document.getElementById("cook-dialog");
+const pickerDialog = document.getElementById("picker-dialog");
 let detailOrigin = "plan"; // Ansicht, zu der "Zurück" in den Rezept-Details führt
 
 document.getElementById("menu-btn").onclick = () => dropdownMenu.classList.toggle("hidden");
@@ -1058,7 +1059,9 @@ function switchView(activeKey) {
     else views[key].classList.add("hidden");
   });
   dropdownMenu.classList.add("hidden");
-  planDialog.close(); // Ein Direktlink kann die Ansicht wechseln, während die Tagesauswahl offen ist
+  // Ein Direktlink kann die Ansicht wechseln, während eine Auswahl offen ist
+  planDialog.close();
+  pickerDialog.close();
   cookDialog.close();
   if (activeKey !== "login" && activeKey !== "home") clearRecipeLink();
   if (activeKey === "shopping") {
@@ -1588,10 +1591,6 @@ function sourceText(recipe) {
 
 // SUCHE UND FILTER
 // Durchsucht nur die schon geladenen Rezepte und kostet keine Firestore-Zugriffe.
-const searchInput = document.getElementById("search");
-const timeFilter = document.getElementById("filter-time");
-const extraFilter = document.getElementById("filter-extra");
-const issueFilter = document.getElementById("filter-issue");
 
 // Klein, ohne Umlaute und Akzente, wie normalize() in functions/src/recipeSearch.ts
 const normalizeText = (text) => String(text || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss");
@@ -1658,74 +1657,120 @@ const issueKey = (recipe) => {
   return recipe.sourceUrl ? "link" : "other";
 };
 
-// Bietet nur Hefte an, zu denen es Rezepte gibt, das neueste zuerst
-function renderIssueFilter() {
-  const groups = new Map();
-  allRecipes.forEach(recipe => {
-    const key = issueKey(recipe);
-    if (!groups.has(key)) groups.set(key, { key, source: readSource(recipe) });
-  });
-  const rank = ({ key, source }) => source ? (source.isIssue ? 0 : 1) : key === "link" ? 2 : 3;
-  const selected = issueFilter.value;
-  issueFilter.innerHTML = '<option value="">Alle</option>';
-  [...groups.values()]
-    .sort((a, b) => rank(a) - rank(b) || (a.key < b.key ? 1 : -1))
-    .forEach(({ key, source }) => {
-      const label = source ? source.label : key === "link" ? "Per Link importiert" : "Ohne Heft";
-      issueFilter.add(new Option(label, key));
-    });
-  issueFilter.value = groups.has(selected) ? selected : "";
-}
+// Baut Suchfeld und Filter in "root" ein. "onChange" läuft nach jeder Eingabe.
+function createRecipeFilter(root, onChange) {
+  root.innerHTML = `
+    <input type="search" autocomplete="off" aria-label="Nach Name oder Zutaten suchen" placeholder="🔍 Name oder Zutaten, z. B. Lachs Spinat" class="w-full px-4 py-2 border rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-400 text-base sm:text-sm mb-3">
+    <div class="grid grid-cols-2 gap-2 text-xs font-semibold text-gray-700">
+      <label>Zeit
+        <select class="filter-time w-full mt-1 px-2 py-2 border rounded-lg bg-white text-base sm:text-sm font-normal">
+          <option value="">Beliebig</option>
+          <option value="15">bis 15 Minuten</option>
+          <option value="20">bis 20 Minuten</option>
+          <option value="30">bis 30 Minuten</option>
+          <option value="45">bis 45 Minuten</option>
+          <option value="60">bis 1 Stunde</option>
+        </select>
+      </label>
+      <label>Heft
+        <select class="filter-issue w-full mt-1 px-2 py-2 border rounded-lg bg-white text-base sm:text-sm font-normal"><option value="">Alle</option></select>
+      </label>
+    </div>
+    <label class="filter-extra-row hidden mt-3 text-xs text-gray-700">
+      <input type="checkbox" class="mr-1 align-middle">
+      Auch mit zusätzlicher Gar-, Kühl- oder Wartezeit
+    </label>
+    <div class="flex justify-between items-center gap-2 mt-3 mb-3 min-h-[28px]">
+      <p role="status" class="text-xs text-gray-500"></p>
+      <button class="hidden flex-shrink-0 text-xs bg-gray-200 hover:bg-gray-300 text-gray-700 px-3 py-1.5 rounded-full font-bold">Zurücksetzen</button>
+    </div>`;
+  const searchInput = root.querySelector('input[type="search"]');
+  const timeFilter = root.querySelector(".filter-time");
+  const issueFilter = root.querySelector(".filter-issue");
+  const extraRow = root.querySelector(".filter-extra-row");
+  const extraFilter = extraRow.querySelector("input");
+  const countText = root.querySelector('[role="status"]');
+  const resetBtn = root.querySelector("button");
 
-function filterRecipes() {
-  const patterns = searchPatterns(searchInput.value);
-  const maxMinutes = Number(timeFilter.value);
-  const matches = allRecipes.filter(recipe => {
-    if (issueFilter.value && issueKey(recipe) !== issueFilter.value) return false;
-    if (patterns.length === 0) return true;
-    const text = normalizeText([recipe.name || recipe.title, ...(recipe.ingredients || []).map(ing => ing.name)].join(" | "));
-    return patterns.every(pattern => pattern.test(text));
-  });
-  if (!maxMinutes) return { recipes: matches, withoutTime: 0 };
+  searchInput.oninput = onChange;
+  [timeFilter, extraFilter, issueFilter].forEach(input => { input.onchange = onChange; });
+  resetBtn.onclick = () => {
+    searchInput.value = "";
+    timeFilter.value = "";
+    extraFilter.checked = false;
+    issueFilter.value = "";
+    onChange();
+  };
+
+  function findRecipes() {
+    const patterns = searchPatterns(searchInput.value);
+    const maxMinutes = Number(timeFilter.value);
+    const matches = allRecipes.filter(recipe => {
+      if (issueFilter.value && issueKey(recipe) !== issueFilter.value) return false;
+      if (patterns.length === 0) return true;
+      const text = normalizeText([recipe.name || recipe.title, ...(recipe.ingredients || []).map(ing => ing.name)].join(" | "));
+      return patterns.every(pattern => pattern.test(text));
+    });
+    if (!maxMinutes) return { recipes: matches, withoutTime: 0 };
+    return {
+      recipes: matches.filter(recipe => {
+        const time = readTime(recipe);
+        if (!time) return false;
+        const isReady = time.total !== null && time.total <= maxMinutes;
+        return isReady || (extraFilter.checked && time.minutes <= maxMinutes);
+      }),
+      withoutTime: matches.filter(recipe => !readTime(recipe)).length
+    };
+  }
+
   return {
-    recipes: matches.filter(recipe => {
-      const time = readTime(recipe);
-      if (!time) return false;
-      const isReady = time.total !== null && time.total <= maxMinutes;
-      return isReady || (extraFilter.checked && time.minutes <= maxMinutes);
-    }),
-    withoutTime: matches.filter(recipe => !readTime(recipe)).length
+    searchInput,
+
+    // Bietet nur Hefte an, zu denen es Rezepte gibt, das neueste zuerst
+    renderIssues() {
+      const groups = new Map();
+      allRecipes.forEach(recipe => {
+        const key = issueKey(recipe);
+        if (!groups.has(key)) groups.set(key, { key, source: readSource(recipe) });
+      });
+      const rank = ({ key, source }) => source ? (source.isIssue ? 0 : 1) : key === "link" ? 2 : 3;
+      const selected = issueFilter.value;
+      issueFilter.innerHTML = '<option value="">Alle</option>';
+      [...groups.values()]
+        .sort((a, b) => rank(a) - rank(b) || (a.key < b.key ? 1 : -1))
+        .forEach(({ key, source }) => {
+          const label = source ? source.label : key === "link" ? "Per Link importiert" : "Ohne Heft";
+          issueFilter.add(new Option(label, key));
+        });
+      issueFilter.value = groups.has(selected) ? selected : "";
+    },
+
+    // Liefert die Treffer und zeigt ihre Anzahl an
+    apply() {
+      const { recipes, withoutTime } = findRecipes();
+      const isFiltered = Boolean(searchInput.value.trim() || timeFilter.value || issueFilter.value);
+      const total = `${allRecipes.length} ${allRecipes.length === 1 ? "Rezept" : "Rezepte"}`;
+      countText.textContent = [
+        isFiltered ? `${recipes.length} von ${allRecipes.length} Rezepten` : total,
+        withoutTime > 0 && `${withoutTime} ohne Zeitangabe ausgeblendet`
+      ].filter(Boolean).join(", ");
+      resetBtn.classList.toggle("hidden", !isFiltered);
+      extraRow.classList.toggle("hidden", !timeFilter.value);
+      return recipes;
+    }
   };
 }
 
-function applyFilters() {
+const listFilter = createRecipeFilter(document.getElementById("recipes-filter"), () => {
   renderRecipesList();
   document.getElementById("recipes-display").scrollTop = 0;
-}
-
-searchInput.oninput = applyFilters;
-[timeFilter, extraFilter, issueFilter].forEach(input => { input.onchange = applyFilters; });
-document.getElementById("filter-reset").onclick = () => {
-  searchInput.value = "";
-  timeFilter.value = "";
-  extraFilter.checked = false;
-  issueFilter.value = "";
-  applyFilters();
-};
+});
 
 // REZEPT-LISTE RENDERN
 function renderRecipesList() {
   const displayDiv = document.getElementById("recipes-display");
   displayDiv.innerHTML = "";
-  const { recipes: filtered, withoutTime } = filterRecipes();
-  const isFiltered = Boolean(searchInput.value.trim() || timeFilter.value || issueFilter.value);
-  const total = `${allRecipes.length} ${allRecipes.length === 1 ? "Rezept" : "Rezepte"}`;
-  document.getElementById("recipes-count").textContent = [
-    isFiltered ? `${filtered.length} von ${allRecipes.length} Rezepten` : total,
-    withoutTime > 0 && `${withoutTime} ohne Zeitangabe ausgeblendet`
-  ].filter(Boolean).join(", ");
-  document.getElementById("filter-reset").classList.toggle("hidden", !isFiltered);
-  document.getElementById("filter-extra-row").classList.toggle("hidden", !timeFilter.value);
+  const filtered = listFilter.apply();
 
   if (filtered.length === 0) {
     displayDiv.innerHTML = `<p class="text-gray-400 text-sm italic">Keine Rezepte gefunden.</p>`;
@@ -2243,17 +2288,11 @@ days.forEach((day, dayIndex) => {
     <span class="font-bold text-gray-700 text-xs mb-1 block">${day} <span id="plan-date-${dayId}" class="whitespace-nowrap lg:block"></span></span>
     <div id="plan-list-${dayId}" class="space-y-1.5 mb-2"></div>
     <div id="daily-nut-${dayId}" class="text-[9px] text-gray-500 border-t pt-1 mb-2"></div>
-    <div class="flex gap-1 lg:flex-col">
-      <select id="select-${dayId}" aria-label="Rezept für ${day}" class="flex-1 lg:flex-none min-w-0 p-1 border rounded text-[10px] bg-white focus:outline-none"></select>
-      <button id="add-to-${dayId}" aria-label="Rezept am ${day} einplanen" class="bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1 rounded text-xs font-bold">+</button>
-    </div>
+    <button id="add-to-${dayId}" aria-label="Rezept für ${day} suchen" class="w-full min-h-[44px] sm:min-h-[32px] bg-indigo-600 hover:bg-indigo-700 text-white px-2 py-1 rounded-lg text-sm sm:text-xs font-bold disabled:opacity-40">+ Rezept</button>
   `;
   grid.appendChild(div);
 
-  document.getElementById(`add-to-${dayId}`).onclick = async () => {
-    const s = document.getElementById(`select-${dayId}`);
-    if (s.value) await addToPlan(shownWeek(), dayId, s.value);
-  };
+  document.getElementById(`add-to-${dayId}`).onclick = () => openPicker(shownWeek(), dayIndex);
 });
 
 async function savePlan(ref, changes, message = "Wochenplan aktualisiert!") {
@@ -2317,12 +2356,78 @@ function renderPlanDialog() {
   }));
 }
 
+// REZEPT FÜR EINEN TAG SUCHEN
+let pickerDay = null; // Woche und Wochentag, für die gerade gesucht wird
+const pickerFilter = createRecipeFilter(document.getElementById("picker-filter"), () => {
+  renderPicker();
+  document.getElementById("picker-list").scrollTop = 0;
+});
+
+function openPicker(week, dayIndex) {
+  pickerDay = { week, dayIndex };
+  document.getElementById("picker-title").textContent = `${days[dayIndex]}, ${shortDate(weekDate(week, dayIndex))}`;
+  // Zeit und Heft bleiben für den nächsten Tag eingestellt, das Stichwort passt meist nur einmal
+  pickerFilter.searchInput.value = "";
+  pickerDialog.showModal();
+  renderPicker();
+  document.getElementById("picker-list").scrollTop = 0;
+  // Am Handy würde die Tastatur sonst sofort die Liste verdecken
+  if (matchMedia("(pointer: fine)").matches) pickerFilter.searchInput.focus();
+}
+
+function renderPicker() {
+  if (!pickerDialog.open) return;
+  const { week, dayIndex } = pickerDay;
+  const recipes = pickerFilter.apply();
+  const list = document.getElementById("picker-list");
+  if (recipes.length === 0) {
+    const note = document.createElement("p");
+    note.className = "text-gray-600 text-sm";
+    note.textContent = allRecipes.length === 0 && !recipesComplete ? "Lade..." : "Keine Rezepte gefunden.";
+    list.replaceChildren(note);
+    return;
+  }
+  list.replaceChildren(...recipes.map(recipe => {
+    const btn = document.createElement("button");
+    btn.className = "flex w-full min-h-[56px] items-center gap-3 text-left p-1.5 border rounded-lg bg-white hover:bg-emerald-50";
+    const picture = document.createElement(imageUrl(recipe) ? "img" : "span");
+    picture.className = "w-14 h-14 flex-shrink-0 rounded-md object-cover bg-gray-100 flex items-center justify-center text-xl";
+    if (imageUrl(recipe)) {
+      picture.loading = "lazy"; // Vor src setzen, sonst laden alle Bilder sofort
+      picture.src = imageUrl(recipe);
+      picture.alt = "";
+    } else {
+      picture.textContent = "🍽";
+      picture.setAttribute("aria-hidden", "true");
+    }
+    const text = document.createElement("span");
+    text.className = "min-w-0 flex-1 break-words";
+    const name = document.createElement("span");
+    name.className = "block text-sm font-semibold text-gray-800";
+    name.textContent = recipe.name || recipe.title || "Unbenanntes Rezept";
+    const facts = document.createElement("span");
+    facts.className = "block text-xs text-gray-600";
+    const calories = Math.round(recipe.nutrition?.calories || 0);
+    facts.textContent = [recipe.time && `⏱ ${recipe.time}`, calories > 0 && `${calories} kcal`].filter(Boolean).join(" · ");
+    text.append(name, facts);
+    btn.append(picture, text);
+    btn.onclick = async () => {
+      pickerDialog.close();
+      await addToPlan(week, dayIds[dayIndex], recipe.id, `Eingeplant für ${days[dayIndex]}, ${shortDate(weekDate(week, dayIndex))}`);
+    };
+    return btn;
+  }));
+}
+
 document.getElementById("plan-dialog-close").onclick = () => planDialog.close();
-planDialog.onclick = (e) => {
-  // Klicks auf den abgedunkelten Hintergrund treffen das Dialog-Element, liegen aber außerhalb seiner Fläche
-  const { left, right, top, bottom } = planDialog.getBoundingClientRect();
-  if (e.target === planDialog && (e.clientX < left || e.clientX > right || e.clientY < top || e.clientY > bottom)) planDialog.close();
-};
+document.getElementById("picker-close").onclick = () => pickerDialog.close();
+[planDialog, pickerDialog].forEach(dialog => {
+  dialog.onclick = (e) => {
+    // Klicks auf den abgedunkelten Hintergrund treffen das Dialog-Element, liegen aber außerhalb seiner Fläche
+    const { left, right, top, bottom } = dialog.getBoundingClientRect();
+    if (e.target === dialog && (e.clientX < left || e.clientX > right || e.clientY < top || e.clientY > bottom)) dialog.close();
+  };
+});
 
 const countPlanItems = (week) => dayIds.reduce((sum, dayId) => sum + dayItems(week, dayId).length, 0);
 
@@ -2520,16 +2625,10 @@ function showRecipes() {
   allRecipes = remainingRecipes()
     .filter(r => r.createdAt !== undefined)
     .sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1));
-  renderIssueFilter();
+  listFilter.renderIssues();
+  pickerFilter.renderIssues();
   renderRecipesList();
-  days.forEach(day => {
-    const select = document.getElementById(`select-${day.toLowerCase()}`);
-    if (!select) return;
-    const currentVal = select.value;
-    select.innerHTML = '<option value="">+ Rezept</option>';
-    allRecipes.forEach(r => select.add(new Option(r.name || r.title, r.id)));
-    select.value = currentVal;
-  });
+  renderPicker();
   renderPlanViews();
 }
 
