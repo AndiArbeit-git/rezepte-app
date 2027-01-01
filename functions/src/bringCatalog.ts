@@ -1,0 +1,98 @@
+/**
+ * Lebensmittel aus dem deutschen Bring!-Katalog. Nur für diese Artikel hat
+ * Bring! ein Symbol und eine Kategorie, und nur bei exakt gleichem Namen.
+ * Quelle: articles.de-DE.json (web.getbring.com), ohne Haushaltsartikel.
+ */
+const SAME_NAME = [
+  "Ahornsirup", "Ananas", "Anis", "Apfelmus", "Apfelsaft", "Aprikosen",
+  "Artischocken", "Aubergine", "Aufbackbrötchen", "Aufschnitt", "Avocado",
+  "BBQ Sauce", "Backpulver", "Bacon", "Baguette", "Balsamico", "Bananen",
+  "Basilikum", "Basmatireis", "Beeren", "Bier", "Birnen", "Blauschimmelkäse",
+  "Blumenkohl", "Blätterteig", "Bohnen", "Bratensauce", "Bratwurst", "Brezeln",
+  "Brie", "Brokkoli", "Brombeeren", "Brot", "Brötchen", "Burrata", "Butter",
+  "Buttermilch", "Camembert", "Champagner", "Champignons", "Cherrytomaten",
+  "Chicken Wings", "Ciabatta", "Cola", "Cola Light", "Corn Flakes", "Couscous",
+  "Cranberrys", "Datteln", "Dessert", "Dill", "Dinkelmehl", "Dip", "Dörrobst",
+  "Eier", "Eistee", "Eiswürfel", "Energy Drink", "Erbsen", "Erdbeeren",
+  "Erdnüsse", "Essig", "Essiggurken", "Feigen", "Fenchel", "Feta", "Fisch",
+  "Fleisch", "Fleischwurst", "Frankfurter", "Frischkäse", "Fruchtsaft",
+  "Frühlingszwiebeln", "Garnelen", "Gelee", "Gemüse", "Gemüse gefroren",
+  "Gemüsebrühe", "Getreideriegel", "Gin", "Glühwein", "Gnocchi", "Gorgonzola",
+  "Gouda", "Granatapfel", "Grapefruit", "Grillfleisch", "Grüne Bohnen",
+  "Grünkohl", "Gurke", "Hackfleisch", "Haferflocken", "Hafermilch",
+  "Haselnüsse", "Hefe", "Heidelbeeren", "Himbeeren", "Honig", "Hummus",
+  "Hüttenkäse", "Ingwer", "Joghurt", "Kaffee", "Kaffeebohnen", "Kaffeekapseln",
+  "Kaffeepads", "Kaffeerahm", "Kakao", "Kaki", "Kalbfleisch", "Karotten",
+  "Kartoffeln", "Kartoffelpüree", "Kartoffelstock", "Kassler", "Kaugummi",
+  "Kekse", "Ketchup", "Kichererbsen", "Kidneybohnen", "Kirschen", "Kiwi",
+  "Knoblauch", "Knäckebrot", "Knödel", "Kochschinken", "Kohl", "Kohlrabi",
+  "Kokosmilch", "Kokosnuss", "Konfitüre", "Koriander", "Kräuter",
+  "Kräuterbutter", "Kuchen", "Kuchenteig", "Kurkuma", "Käse", "Kürbis",
+  "Lachs", "Lamm", "Lasagne", "Lauch", "Lebensmittelfarbe", "Leberwurst",
+  "Lebkuchen", "Limette", "Limonade", "Linsen", "Lorbeer", "Magerquark",
+  "Mais", "Majoran", "Mandarinen", "Mandelmilch", "Mandelmus", "Mandeln",
+  "Mango", "Margarine", "Marmelade", "Marzipan", "Mascarpone", "Maultaschen",
+  "Mayonnaise", "Mehl", "Melone", "Milch", "Mineralwasser", "Mozzarella",
+  "Muffins", "Muscheln", "Möhren", "Nektarine", "Nelken", "Nougatcreme",
+  "Nudeln", "Nuss-Nougat-Creme", "Nüsse", "Oliven", "Olivenöl", "Orange",
+  "Orangensaft", "Oregano", "Paniermehl", "Papaya", "Paprika", "Paprikapulver",
+  "Parmesan", "Passionsfrucht", "Pasta Sauce", "Penne", "Peperoni", "Pesto",
+  "Petersilie", "Pfeffer", "Pfefferkörner", "Pfefferminze", "Pfirsich",
+  "Pflaumen", "Pilze", "Pinienkerne", "Pizza", "Pizzateig", "Pommes",
+  "Pommes Frites", "Pop Corn", "Preiselbeer Sauce", "Prosecco", "Pudding",
+  "Puddingpulver", "Puderzucker", "Quark", "Radieschen", "Ravioli", "Reis",
+  "Rhabarber", "Ricotta", "Rindfleisch", "Risottoreis", "Rohschinken",
+  "Rosinen", "Rosmarin", "Rote Bete", "Rotwein", "Rucola", "Rum", "Safran",
+  "Saft", "Salami", "Salat", "Salatsauce", "Salbei", "Salz", "Salzstangen",
+  "Sardellen", "Sauerkraut", "Sauerrahm", "Saure Sahne", "Schinken", "Schmand",
+  "Schmelzkäse", "Schnaps", "Schnittlauch", "Schnitzel", "Schokolade",
+  "Schweinefleisch", "Sekt", "Sellerie", "Semmelbrösel", "Senf",
+  "Silberzwiebeln", "Sirup", "Skyr", "Smoothie", "Snacks", "Spaghetti",
+  "Spargel", "Speck", "Speisestärke", "Spinat", "Sportgetränk", "Spätzle",
+  "Steak", "Suppe", "Suppengrün", "Süssigkeiten", "Tee", "Thunfisch",
+  "Thymian", "Toast", "Tofu", "Tomaten", "Tomatenmark", "Tomatensauce",
+  "Tonic Water", "Torte", "Tortellini", "Tortilla Chips", "Trauben", "Vanille",
+  "Vanille Sauce", "Vanillezucker", "Waffeln", "Wasser", "Wassermelone",
+  "Weintrauben", "Weisswein", "Whisky", "Wurst", "Zimt", "Zitrone", "Zucker",
+  "Zwieback", "Zwiebeln", "getrocknete Tomaten", "Äpfel", "Öl",
+];
+
+/**
+ * Artikel, die Bring! intern unter einem anderen (meist Schweizer) Namen führt.
+ * Nur mit diesem Namen erkennt Bring! sie, angezeigt wird der deutsche.
+ */
+const OTHER_NAME: Record<string, string> = {
+  "Brühe": "Bouillon",
+  "Chili": "Peperoncini",
+  "Chips": "Pommes Chips",
+  "Croissant": "Gipfeli",
+  "Crème fraîche": "Creme fraiche",
+  "Dosentomaten": "Pelati",
+  "Eis": "Glacé",
+  "Fischstäbchen": "Fischstäbli",
+  "Fonduekäse": "Fondue",
+  "Grieß": "Griess",
+  "Hähnchen": "Poulet",
+  "Hähnchenbrust": "Pouletbrüstli",
+  "Marroni": "Kastanien",
+  "Müsli": "Müesli",
+  "Obst": "Früchte",
+  "Plätzchen": "Guetzli",
+  "Raclettekäse": "Raclette",
+  "Reibekäse": "Reibkäse",
+  "Rindergeschnetzeltes": "Rindsgeschnetzeltes",
+  "Römersalat": "Lattich",
+  "Sahne": "Rahm",
+  "Sojamilch": "Soya Milch",
+  "Sojasauce": "Soyasauce",
+  "Süßkartoffeln": "Süsskartoffeln",
+  "Walnüsse": "Baumnüsse",
+  "Wodka": "Vodka",
+  "Zucchini": "Zucchetti",
+};
+
+/** Deutscher Artikelname -> Name, unter dem Bring! den Artikel führt */
+export const BRING_ARTICLES: ReadonlyMap<string, string> = new Map([
+  ...SAME_NAME.map((name): [string, string] => [name, name]),
+  ...Object.entries(OTHER_NAME),
+]);
