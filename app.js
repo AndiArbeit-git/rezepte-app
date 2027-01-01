@@ -1046,6 +1046,7 @@ const views = {
   detail: document.getElementById("view-recipe-detail"),
   assistant: document.getElementById("view-assistant")
 };
+const planDialog = document.getElementById("plan-dialog");
 let detailOrigin = "plan"; // Ansicht, zu der "Zurück" in den Rezept-Details führt
 
 document.getElementById("menu-btn").onclick = () => dropdownMenu.classList.toggle("hidden");
@@ -1056,6 +1057,7 @@ function switchView(activeKey) {
     else views[key].classList.add("hidden");
   });
   dropdownMenu.classList.add("hidden");
+  planDialog.close(); // Ein Direktlink kann die Ansicht wechseln, während die Tagesauswahl offen ist
   if (activeKey !== "login" && activeKey !== "home") clearRecipeLink();
   if (activeKey === "shopping") {
     renderBringListSelect();
@@ -1793,7 +1795,12 @@ function renderRecipesList() {
     }
 
     const btnContainer = document.createElement("div");
-    btnContainer.className = "pt-2 border-t flex gap-2";
+    btnContainer.className = "pt-2 border-t flex flex-wrap gap-2";
+
+    const planBtn = document.createElement("button");
+    planBtn.className = "w-full text-sm bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-2 rounded-lg font-semibold";
+    planBtn.textContent = "📅 In den Wochenplan";
+    planBtn.onclick = () => openPlanDialog(recipe);
 
     const editBtn = document.createElement("button");
     editBtn.className = "text-xs bg-gray-200 hover:bg-gray-300 text-gray-700 px-2.5 py-1 rounded font-medium";
@@ -1805,6 +1812,7 @@ function renderRecipesList() {
     delBtn.textContent = "🗑 Löschen";
     delBtn.onclick = () => deleteRecipe(recipe);
 
+    btnContainer.appendChild(planBtn);
     btnContainer.appendChild(editBtn);
     btnContainer.appendChild(delBtn);
     card.appendChild(btnContainer);
@@ -1925,7 +1933,7 @@ function showWeek(week) {
   renderPlanViews();
 }
 
-// Wochenplan und Einkaufsliste zeigen immer dieselbe Woche
+// Wochenplan, Einkaufsliste und Tagesauswahl zeigen immer dieselbe Woche
 function renderWeekNavs() {
   const week = shownWeek();
   document.querySelectorAll(".week-nav").forEach(nav => {
@@ -1956,6 +1964,7 @@ function renderPlanViews() {
   renderHome();
   renderWeekNavs();
   renderWeeklyPlanUI();
+  renderPlanDialog();
   if (!views.shopping.classList.contains("hidden")) generateShoppingList();
   openLinkedRecipe();
 }
@@ -2147,19 +2156,73 @@ days.forEach((day, dayIndex) => {
   };
 });
 
-async function savePlan(ref, changes) {
+async function savePlan(ref, changes, message = "Wochenplan aktualisiert!") {
   try {
     await setDoc(ref, changes, { merge: true });
-    showToast(`Wochenplan aktualisiert!`);
-  } catch (err) { console.error(err); }
+    showToast(message);
+  } catch (err) {
+    console.error(err);
+    alert("Der Wochenplan konnte nicht gespeichert werden!");
+  }
 }
 
-const saveDay = (week, dayId, items) => savePlan(weekRef(week), { [dayId]: items });
+const saveDay = (week, dayId, items, message) => savePlan(weekRef(week), { [dayId]: items }, message);
 
-async function addToPlan(week, dayId, rId) {
+async function addToPlan(week, dayId, rId, message) {
   if (!planReady()) return alert("Der Wochenplan wird noch geladen. Bitte versuche es gleich noch einmal.");
-  await saveDay(week, dayId, [...dayItems(week, dayId), { rId, mult: 1 }]);
+  await saveDay(week, dayId, [...dayItems(week, dayId), { rId, mult: 1 }], message);
 }
+
+// REZEPT AUS DER LISTE EINPLANEN
+let recipeToPlan = null;
+
+function openPlanDialog(recipe) {
+  recipeToPlan = recipe;
+  document.getElementById("plan-dialog-title").textContent = recipe.name || recipe.title || "Rezept";
+  planDialog.showModal();
+  // Zurückgeblättert wird zum Nachsehen, geplant wird ab der laufenden Woche
+  showWeek(shownWeek() < thisWeek() ? thisWeek() : shownWeek());
+}
+
+function renderPlanDialog() {
+  if (!planDialog.open) return;
+  const week = shownWeek();
+  const ready = planReady();
+  const today = new Date().toDateString();
+  document.getElementById("plan-dialog-days").replaceChildren(...days.map((day, dayIndex) => {
+    const date = weekDate(week, dayIndex);
+    const isToday = date.toDateString() === today;
+    const btn = document.createElement("button");
+    btn.className = `flex w-full min-h-[44px] items-center gap-3 text-left px-3 py-1.5 border rounded-lg disabled:opacity-40 ${isToday ? "bg-emerald-50 hover:bg-emerald-100" : "bg-white hover:bg-gray-100"}`;
+    btn.disabled = !ready;
+    const label = document.createElement("span");
+    label.className = "w-24 flex-shrink-0 text-sm font-semibold text-gray-800";
+    label.textContent = day;
+    const dateText = document.createElement("span");
+    dateText.className = `block text-xs font-normal ${isToday ? "text-emerald-800" : "text-gray-600"}`;
+    dateText.textContent = shortDate(date) + (isToday ? " heute" : "");
+    label.appendChild(dateText);
+    const planned = document.createElement("span");
+    planned.className = "min-w-0 flex-1 text-xs text-gray-600 break-words";
+    const recipes = plannedRecipes(week, dayIds[dayIndex]);
+    // Ein Rezept im Plan, das noch nicht geladen ist, darf nicht als "Noch frei" erscheinen
+    const isLoaded = ready && (recipesComplete || recipes.length === dayItems(week, dayIds[dayIndex]).length);
+    planned.textContent = isLoaded ? recipes.map(({ recipe }) => recipe.name || recipe.title || "Rezept").join(", ") || "Noch frei" : "Lade...";
+    btn.append(label, planned);
+    btn.onclick = async () => {
+      planDialog.close();
+      await addToPlan(week, dayIds[dayIndex], recipeToPlan.id, `Eingeplant für ${day}, ${shortDate(date)}`);
+    };
+    return btn;
+  }));
+}
+
+document.getElementById("plan-dialog-close").onclick = () => planDialog.close();
+planDialog.onclick = (e) => {
+  // Klicks auf den abgedunkelten Hintergrund treffen das Dialog-Element, liegen aber außerhalb seiner Fläche
+  const { left, right, top, bottom } = planDialog.getBoundingClientRect();
+  if (e.target === planDialog && (e.clientX < left || e.clientX > right || e.clientY < top || e.clientY > bottom)) planDialog.close();
+};
 
 const countPlanItems = (week) => dayIds.reduce((sum, dayId) => sum + dayItems(week, dayId).length, 0);
 

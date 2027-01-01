@@ -323,6 +323,19 @@ Speichern und Listen abrufen
 </div>
 </main>
 
+<!-- REZEPT AUS DER LISTE EINPLANEN -->
+<dialog id="plan-dialog" aria-labelledby="plan-dialog-title" class="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl shadow-xl p-5 border backdrop:bg-black/50">
+<div class="flex justify-between items-start gap-2 mb-3">
+<div class="min-w-0">
+<h3 class="text-xs text-gray-600">In den Wochenplan einfügen</h3>
+<p id="plan-dialog-title" class="font-bold text-gray-800 break-words"></p>
+</div>
+<button id="plan-dialog-close" aria-label="Schließen" class="flex-shrink-0 w-11 h-11 -mt-2 -mr-2 text-gray-600 text-xl">✕</button>
+</div>
+<div class="week-nav"></div>
+<div id="plan-dialog-days" class="space-y-1.5"></div>
+</dialog>
+
 <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 bg-gray-900 text-white px-6 py-3 rounded-full shadow-2xl flex items-center gap-2 transform translate-y-20 opacity-0 transition-all duration-300 pointer-events-none">
 <span class="text-emerald-400">✔</span> <span id="toast-text">Gespeichert!</span>
 </div>
