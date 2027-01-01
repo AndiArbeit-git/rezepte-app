@@ -1,5 +1,7 @@
 import Bring from "bring-shopping";
 
+import {matchBringArticle, mergeKey} from "./bringMatch";
+
 const BRING_URL = "https://api.getbring.com/rest/v2/";
 const REQUEST_TIMEOUT_MS = 10000;
 
@@ -10,38 +12,67 @@ export interface Ingredient {
 }
 
 export interface BringItem {
+  /** Name für Meldungen an den Nutzer */
   name: string;
+  /** Name, unter dem Bring! den Artikel führt */
+  itemId: string;
   specification: string;
 }
 
 /**
- * Fasst Zutaten zu Bring!-Artikeln zusammen: Der Name ist der Artikel, die
- * Menge der Zusatz. Bring! führt jeden Artikel nur einmal pro Liste, deshalb
- * landen verschiedene Einheiten derselben Zutat gemeinsam im Zusatz.
+ * Fasst Zutaten zu Bring!-Artikeln zusammen. Symbol und Kategorie gibt es nur
+ * für Artikel aus dem Bring!-Katalog, deshalb wird aus "3 EL Rapsöl" der
+ * Artikel "Öl" mit dem Zusatz "3 EL Rapsöl". Bring! führt jeden Artikel nur
+ * einmal pro Liste, deshalb landen alle Mengen gemeinsam im Zusatz.
  * @param {Ingredient[]} ingredients Zutaten aus der Einkaufsliste
  * @return {BringItem[]} Artikel mit eindeutigem Namen
  */
 export function toBringItems(ingredients: Ingredient[]): BringItem[] {
-  const items = new Map<string, {name: string; amounts: string[]}>();
+  interface Part {amount: number; unit: string; detail: string}
+  const items = new Map<string, {
+    name: string; itemId: string; parts: Map<string, Part>;
+  }>();
+
+  const add = (name: string, amount: number, unit: string) => {
+    const {article, itemId, detail} = matchBringArticle(name);
+    const key = itemId.toLowerCase();
+    const item = items.get(key) ?? {name: article, itemId, parts: new Map()};
+    items.set(key, item);
+
+    if (amount <= 0 && !detail) return;
+    const partUnit = amount > 0 ? unit : "";
+    const partKey = `${partUnit.toLowerCase()}|${mergeKey(detail)}`;
+    const part = item.parts.get(partKey) ??
+      {amount: 0, unit: partUnit, detail};
+    part.amount += Math.max(amount, 0);
+    // Zusammen sind es mehrere, also gilt die Mehrzahl
+    if (detail.length > part.detail.length) part.detail = detail;
+    item.parts.set(partKey, part);
+  };
 
   for (const ing of ingredients) {
     const name = String(ing?.name ?? "").trim();
     if (!name) continue;
+    const amount = Number(ing.amount) || 0;
+    const unit = String(ing.unit ?? "").trim();
 
-    const key = name.toLowerCase();
-    const item = items.get(key) ?? {name, amounts: []};
-    items.set(key, item);
-
-    const amount = Number(ing.amount);
-    if (amount > 0) {
-      const unit = String(ing.unit ?? "").trim();
-      item.amounts.push(`${Number(amount.toFixed(1))} ${unit}`.trim());
+    const pair = /^salz\s*(?:und|&|,|\+)\s*(.*pfeffer)$/i.exec(name);
+    if (pair) {
+      add("Salz", amount, unit);
+      add(pair[1], amount, unit);
+    } else {
+      add(name, amount, unit);
     }
   }
 
-  return [...items.values()].map(({name, amounts}) => ({
+  return [...items.values()].map(({name, itemId, parts}) => ({
     name,
-    specification: amounts.join(" + "),
+    itemId,
+    specification: [...parts.values()]
+      .map(({amount, unit, detail}) => [
+        amount > 0 ? String(Number(amount.toFixed(1))) : "", unit, detail,
+      ].filter(Boolean).join(" "))
+      .join(" + "),
   }));
 }
 
@@ -62,7 +93,7 @@ export async function saveBringItem(
     method: "PUT",
     headers: bring["putHeaders"] as Record<string, string>,
     body: new URLSearchParams({
-      purchase: item.name,
+      purchase: item.itemId,
       recently: "",
       specification: item.specification,
       remove: "",
